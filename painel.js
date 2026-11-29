@@ -307,7 +307,7 @@ function secRebanho() {
 
 // ------------------------------------------------------------------ estação de monta (etapa 3), feita com a cópia do celular (sem internet)
 // Por protocolo: expostas (fêmeas que passaram pelo protocolo), inseminadas, DG, prenhas da IATF e do repasse (touro).
-// Concepção por sêmen e por inseminador; vazias depois da estação (candidatas a descarte, quem decide é o produtor).
+// Concepção por sêmen, partida, inseminador e cio/GnRH (034); vazias depois da estação (candidatas a descarte, quem decide é o produtor).
 function estacaoDeMonta() {
   const ins = S.dados.ins || [];
   const h = hojeISO();
@@ -331,7 +331,7 @@ function estacaoDeMonta() {
     const m = new Map();
     for (const i of ins) {
       if (!i.dg) continue;
-      const k = i[campo] || 'não informado';
+      const k = (typeof campo === 'function' ? campo(i) : i[campo]) || 'não informado';
       const g = m.get(k) || { k, p: 0, t: 0 };
       g.t++; if (i.dg === 'positivo') g.p++;
       m.set(k, g);
@@ -352,7 +352,12 @@ function estacaoDeMonta() {
   // partos previstos por mês (do painel; 290 dias depois da concepção)
   const porMes = new Map();
   for (const pp of P('partos_previstos')) { const k = String(pp.parto_previsto || '').slice(0, 7); if (k) porMes.set(k, (porMes.get(k) || 0) + 1); }
-  return { prots, semen: grupo('sem'), insem: grupo('ins'), vazias, porMes: [...porMes].sort((a, b) => a[0].localeCompare(b[0])), h };
+  const cioGn = (i) => (i.cio === true ? (i.gnrh ? 'Deu cio · tomou GnRH' : 'Deu cio')
+    : i.cio === false ? (i.gnrh === false ? 'Sem cio · sem GnRH' : 'Sem cio · tomou GnRH') : null);
+  const temPar = ins.some((i) => i.par), temCio = ins.some((i) => typeof i.cio === 'boolean');
+  return { prots, semen: grupo('sem'), insem: grupo('ins'),
+    partida: temPar ? grupo((i) => (i.par ? `${i.sem || 'sêmen'} · partida ${i.par}` : null)) : null,
+    cio: temCio ? grupo(cioGn) : null, vazias, porMes: [...porMes].sort((a, b) => a[0].localeCompare(b[0])), h };
 }
 const MES_C = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const mesAno = (k) => `${MES_C[Number(k.slice(5, 7)) - 1]}/${k.slice(0, 4)}`;
@@ -376,7 +381,9 @@ function blocosEstacao() {
     'Ainda não há parto previsto.');
   return `${bloco('Estação de monta', 'por protocolo', `${prots}<p class="nota">Expostas = fêmeas que entraram no protocolo. Concepção da IATF = prenhas da IATF sobre as inseminadas com DG. Repasse = prenha no DG sem ser da IATF (touro).</p>`)}
     ${bloco('Concepção por sêmen', 'IATF com DG', tabela(E.semen, 'concepção'))}
+    ${E.partida ? bloco('Concepção por partida do sêmen', 'IATF com DG', tabela(E.partida, 'concepção')) : ''}
     ${bloco('Concepção por inseminador', 'IATF com DG', tabela(E.insem, 'concepção'))}
+    ${E.cio ? bloco('Concepção por cio e GnRH', 'IATF com DG', tabela(E.cio, 'concepção')) : ''}
     ${bloco('Vazias depois da estação', 'candidatas a descarte', `${vaz}<p class="nota">Último DG deu vazia, feito 20 dias ou mais depois do D0 do protocolo dela. Quem decide o descarte é você.</p>`)}
     ${bloco('Partos previstos por mês', '290 dias depois da concepção', meses)}`;
 }

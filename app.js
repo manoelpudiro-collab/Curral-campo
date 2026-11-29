@@ -4,7 +4,7 @@
 'use strict';
 
 const API = 'https://cstwrcymyfqyrjekhcie.supabase.co/functions/v1/app-campo';
-const VERSAO_APP = '2.16 · 27/11/2026';
+const VERSAO_APP = '2.17 · 29/11/2026';
 const CH = { chave: 'cd.chave', copia: 'cd.copia', usuario: 'cd.usuario', quando: 'cd.atualizado', recentes: 'cd.recentes', fazenda: 'cd.fazenda' };
 const ATUALIZAR_APOS_MIN = 10;
 
@@ -519,7 +519,7 @@ function itensDoTempo(a) {
       const d = diaProt(p, x.data);
       const ia = x.m.etapa === 'inseminacao' && !falhou ? (S.idx.insem.get(a.id) || []).find((i) => i.d === (x.apl || x.data)) : null;
       add(x.apl || x.data, falhou ? 'falhou' : 'prot', falhou ? 'x' : 'repro', nome + (falhou ? ' · não aplicado' : ''),
-        [p ? p.nome : null, d !== null ? rotuloDia(d) : null, ia ? `sêmen ${ia.sem}` : null, ia && ia.ins ? `inseminador ${ia.ins}` : null,
+        [p ? p.nome : null, d !== null ? rotuloDia(d) : null, ia ? textoIA(ia) : null, ia && ia.ins ? `inseminador ${ia.ins}` : null,
           x.dose || x.m.dose, x.obs].filter(Boolean).join(' · '));
     } else {
       add(x.apl || x.data, falhou ? 'falhou' : 'san', falhou ? 'x' : 'saude', nome + (falhou ? ' · não aplicado' : ''), [x.dose || x.m.dose, x.obs].filter(Boolean).join(' · '));

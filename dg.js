@@ -85,7 +85,7 @@ function cartaoDG(r) {
   const ia = iaParaDG(a, r.data);
   const fora = r.prot && !expostasDo(r.prot).some((x) => x.id === a.id);
   const u = ultimoDG(a);
-  const info = [ia ? `inseminada em ${dtc(ia.d)} (${diasEntre(ia.d, r.data)} dias) · sêmen ${ia.sem}` : null,
+  const info = [ia ? `inseminada em ${dtc(ia.d)} (${diasEntre(ia.d, r.data)} dias) · ${textoIA(ia)}` : null,
     u ? `último DG ${dtc(u.d)}: ${u.dg === 'positivo' ? 'prenha' : u.dg === 'negativo' ? 'vazia' : u.dg}` : null].filter(Boolean);
   return `<div class="bloco curral-animal">
     ${corrigindo ? `<p class="achado aviso-t">✏️ Corrigindo a ${esc(a.n)}. Mude o que precisar e toque em <b>Pronto</b>.</p>` : ''}

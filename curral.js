@@ -4,6 +4,8 @@
 // fica guardada no celular (rascunho) e vai para o sistema como um lançamento só, quando pegar sinal.
 // Animal fora do protocolo não entra (pôr no protocolo é pelo D0 da IATF, d0.js). Diagnóstico de gestação tem tela própria (dg.js).
 // Dia da IATF (etapa 3): a sessão pede o sêmen (ou touro) e o inseminador; vale para todas, e cada vaca pode levar outro sêmen.
+// Desde o app 2.17 (pedido do produtor, 28/11): cada vaca leva também a partida do sêmen (fica a mesma para as próximas;
+// mudou numa vaca, as seguintes seguem a nova), se deu cio (sim/não) e se tomou GnRH (marcado sozinho: sem cio → sim; com cio → não).
 'use strict';
 
 const ORDEM_ETAPA = ['inducao', 'implante', 'retirada_implante', 'cipionato', 'prostaglandina', 'eCG', 'aplicacao', 'inseminacao', 'repasse', 'outro'];
@@ -83,6 +85,11 @@ function semPadrao() {
   const l = (S.dados.produtos || []).filter((p) => p.cat === 'semen');
   return l.length === 1 ? l[0].nome : '';
 }
+// partida: abre com a última usada (no outro dia de IATF continua a mesma; mude se trocou)
+function parPadrao() {
+  const l = (S.dados.ins || []).filter((i) => i.par).sort((x, y) => (x.d || '').localeCompare(y.d || '') || x.id - y.id);
+  return l.length ? l[l.length - 1].par : '';
+}
 // botões para trocar o inseminador na hora (vale para as próximas vacas; as que já estão na lista ficam como estão)
 function botoesIns(r) {
   const l = S.dados.insem || [];
@@ -95,9 +102,31 @@ function campoIA(r) {
   return `<div class="bloco curral-ia"><h2 class="h2">${I.repro}Inseminação</h2>
     <label class="campo"><span>Sêmen (ou touro) desta sessão</span><input id="c-sem-s" list="c-sem-lista" autocomplete="off" autocapitalize="characters"
       enterkeyhint="next" value="${esc(r.semS || '')}" placeholder="nome do touro do sêmen"></label>
+    <label class="campo"><span>Partida do sêmen</span><input id="c-par-s" autocomplete="off" autocapitalize="characters"
+      enterkeyhint="next" value="${esc(r.parS || '')}" placeholder="número da partida"></label>
     <label class="campo"><span>Inseminador</span><input id="c-ins-s" list="c-ins-lista" autocomplete="off" enterkeyhint="done" value="${esc(r.insS || '')}" placeholder="quem inseminou"></label>
     ${botoesIns(r)}
-    <p class="nota">Vale para todas. Se uma vaca levar outro sêmen, mude no cartão dela. Trocou o inseminador no meio? Toque no nome: vale para as próximas.</p>${sugestoesIA()}</div>`;
+    <p class="nota">Vale para todas. Se uma vaca levar outro sêmen, mude no cartão dela. Mudou a partida ou o inseminador no meio? Mude aqui ou no cartão da vaca: vale para as próximas (as que já passaram ficam como estão). Em cada vaca: deu cio? e GnRH (sem cio já vem GnRH sim).</p>${sugestoesIA()}</div>`;
+}
+// texto curto da IATF de uma vaca (lista, ficha e fila): sêmen, partida, cio e GnRH
+function textoIA(ia) {
+  if (!ia) return '';
+  return [ia.sem ? `sêmen ${ia.sem}` : null, ia.par ? `partida ${ia.par}` : null,
+    ia.cio === true ? 'deu cio' : ia.cio === false ? 'sem cio' : null,
+    ia.gnrh === true ? 'GnRH' : ia.gnrh === false && ia.cio === false ? 'sem GnRH' : null].filter(Boolean).join(' · ');
+}
+// cartão da vaca no dia da IATF: sêmen dela, partida (segue para as próximas), deu cio e GnRH
+function camposIAVaca(r, corrigindo) {
+  const sn = (acao, atual) => ['sim', 'nao'].map((v) => `<button class="chip sn" data-acao="${acao}" data-valor="${v}"
+    aria-pressed="${atual === (v === 'sim')}">${v === 'sim' ? 'Sim' : 'Não'}</button>`).join('');
+  const par = corrigindo ? (r.parA != null ? r.parA : '') : (r.parS || '');
+  return `<label class="campo"><span>Sêmen desta vaca</span><input id="c-sem" list="c-sem-lista"
+      autocomplete="off" autocapitalize="characters" enterkeyhint="done" value="${esc(r.semA != null ? r.semA : r.semS || '')}" placeholder="sêmen (ou touro)"></label>
+    <label class="campo"><span>Partida do sêmen${corrigindo ? ' (só desta vaca)' : ' (segue para as próximas)'}</span><input id="c-par" autocomplete="off"
+      autocapitalize="characters" enterkeyhint="done" value="${esc(par)}" placeholder="número da partida"></label>
+    <div class="campo"><span>Deu cio?</span><div class="chips">${sn('c-cio', r.cioA)}</div></div>
+    <div class="campo"><span>Tomou GnRH?</span><div class="chips">${sn('c-gnrh', r.gnrhA)}</div>
+      ${typeof r.cioA === 'boolean' ? `<small class="nota">${r.gnrhA === !r.cioA ? 'Marcado pelo cio' : 'Trocado à mão'}: toque para trocar.</small>` : ''}</div>`;
 }
 const padraoDo = (a, r) => { const st = linhasDo(a, r); return r.on.filter((id) => st.get(id) === 'previsto'); };
 function naFila(id, r) {
@@ -163,7 +192,7 @@ FORMS.curral = function (r) {
       const nao = (x.n || []).map((id) => nomes.get(id)).filter(Boolean);
       return `<div class="item item-fixo"><span><span class="item-t">${esc(a ? a.n : '?')} · ${x.m.length} de ${r.on.length} etapas${x.kg ? ` · ${esc(kg(x.kg))}` : ''}</span>
         <span class="item-m${nao.length || x.aviso ? ' aviso-t' : ''}">${esc([nao.length ? `⚠️ não fez: ${nao.join(', ')}` : null, x.aviso ? `⚠️ ${x.aviso}` : null,
-          x.ia ? `sêmen ${x.ia.sem}` : null, x.obs].filter(Boolean).join(' · ') || (a ? resumo(a) : ''))}</span></span>
+          x.ia ? textoIA(x.ia) : null, x.obs].filter(Boolean).join(' · ') || (a ? resumo(a) : ''))}</span></span>
         ${r.editando === x.a ? '<span class="acoes-item"><b class="aviso-t">✏️ corrigindo</b></span>'
           : `<span class="acoes-item"><button class="link" data-acao="c-corrigir" data-valor="${x.a}">corrigir</button>
         <button class="link perigo-t" data-acao="c-tirar" data-valor="${x.a}">tirar</button></span>`}</div>`; }).join('')}</div></div>` : ''}
@@ -199,8 +228,7 @@ function cartaoCurral(r) {
     <p class="achado sim"><b>${esc(a.n)}</b> · ${esc(resumo(a))}</p>
     <div class="chips quebra">${chips}</div>
     <p class="nota">${nSel === abertas.length ? 'Todas as etapas feitas. Se alguma não foi feita, toque nela para desmarcar.' : `⚠️ ${abertas.length - nSel} etapa(s) desmarcada(s): vai como não feita.`}</p>
-    ${idIA(r) && sel.includes(idIA(r)) && abertas.includes(idIA(r)) ? `<label class="campo"><span>Sêmen desta vaca</span><input id="c-sem" list="c-sem-lista"
-      autocomplete="off" autocapitalize="characters" enterkeyhint="done" value="${esc(r.semA != null ? r.semA : r.semS || '')}" placeholder="sêmen (ou touro)"></label>` : ''}
+    ${idIA(r) && sel.includes(idIA(r)) && abertas.includes(idIA(r)) ? camposIAVaca(r, corrigindo) : ''}
     ${r.pesar ? `<label class="campo"><span>Peso (kg)</span><input id="c-kg" inputmode="decimal" autocomplete="off" enterkeyhint="done" value="${esc(r.kgTxt || '')}" placeholder="kg"></label>` : ''}
     <label class="campo"><span>Observação</span><input id="c-obs" autocomplete="off" enterkeyhint="done" value="${esc(r.obsTxt || '')}" placeholder="opcional (ex.: perdeu o implante)"></label>
     <button class="btn" data-acao="c-add">${I.ok}${corrigindo ? 'Pronto · guardar a correção' : 'Pronto · próximo'}</button></div>`;
@@ -221,6 +249,19 @@ MONTAR.curral = function (r) {
     const porSem = new Map(), porIns = new Map();
     for (const x of comIA) { porSem.set(x.ia.sem, (porSem.get(x.ia.sem) || 0) + 1); const k = x.ia.ins || 'não informado'; porIns.set(k, (porIns.get(k) || 0) + 1); }
     for (const [k, n] of porSem) linhas.push(`Sêmen ${k}: ${n} ${n === 1 ? 'vaca' : 'vacas'}`);
+    // partida, cio e GnRH (034)
+    const vc = (n) => `${n} ${n === 1 ? 'vaca' : 'vacas'}`;
+    const porPar = new Map();
+    for (const x of comIA) if (x.ia.par) porPar.set(x.ia.par, (porPar.get(x.ia.par) || 0) + 1);
+    if (porPar.size) linhas.push(`Partida: ${[...porPar].map(([k, n]) => `${k} (${vc(n)})`).join(', ')}`);
+    const semPar = comIA.filter((x) => !x.ia.par).length;
+    if (semPar) linhas.push(`⚠️ Sem partida anotada: ${vc(semPar)}`);
+    const cioS = comIA.filter((x) => x.ia.cio === true).length, cioN = comIA.filter((x) => x.ia.cio === false).length;
+    if (cioS || cioN) linhas.push(`Deu cio: ${cioS} sim · ${cioN} não`);
+    const gn = comIA.filter((x) => x.ia.gnrh === true).length;
+    const foraRegra = comIA.filter((x) => typeof x.ia.cio === 'boolean' && x.ia.gnrh === x.ia.cio);
+    linhas.push(`GnRH: ${vc(gn)}`);
+    if (foraRegra.length) linhas.push(`⚠️ GnRH trocado à mão: ${foraRegra.map((x) => `${num(x.a)} (${x.ia.cio ? 'deu cio e tomou GnRH' : 'sem cio e sem GnRH'})`).join(', ')}`);
     linhas.push(`Inseminador: ${[...porIns].map(([k, n]) => (porIns.size > 1 ? `${k} (${n})` : k)).join(', ')}`);
     if (porIns.has('não informado')) linhas.push('⚠️ Inseminador não informado: o resultado por inseminador fica sem essas.');
   }
@@ -271,11 +312,14 @@ function curralPorNaLista(r) {
   if (idIA(r) && m.includes(idIA(r))) {
     const sem = String(r.semA != null ? r.semA : r.semS || '').trim().toUpperCase();
     if (!sem) { avisar('Falta o sêmen (ou o touro). Escreva lá em cima, em Inseminação, ou no cartão da vaca.'); return false; }
-    ia = { sem, ...((r.insS || '').trim() ? { ins: r.insS.trim() } : {}) };
+    if (typeof r.cioA !== 'boolean') { avisar(`Falta dizer se a ${a.n} deu cio (Sim ou Não).`); return false; }
+    const par = String(corrigindo ? (r.parA || '') : (r.parS || '')).trim().toUpperCase();
+    ia = { sem, ...((r.insS || '').trim() ? { ins: r.insS.trim() } : {}), ...(par ? { par } : {}), cio: r.cioA,
+      gnrh: typeof r.gnrhA === 'boolean' ? r.gnrhA : !r.cioA };
   }
   const novo = { a: a.id, m, n, ...(pkg ? { kg: pkg, aviso: avisoPeso(a, pkg, r.data) } : {}), ...((r.obsTxt || '').trim() ? { obs: r.obsTxt.trim() } : {}), ...(ia ? { ia } : {}) };
   r.itens = corrigindo ? r.itens.map((x) => (x.a === a.id ? novo : x)) : [...(r.itens || []), novo];
-  r.num = ''; r.kgTxt = ''; r.obsTxt = ''; r.sel = null; r.editando = null; delete r.semA;
+  r.num = ''; r.kgTxt = ''; r.obsTxt = ''; r.sel = null; r.editando = null; delete r.semA; delete r.parA; r.cioA = null; r.gnrhA = null;
   return true;
 }
 
@@ -289,7 +333,7 @@ document.addEventListener('click', (ev) => {
     return mexer((r) => {
       Object.assign(r, { g: g.k, f: g.f, prot: g.prot, lote: g.lote, prev: g.prev, mjs: g.mjs.map((m) => m.id), on: g.mjs.map((m) => m.id),
         itens: [], num: '', sel: null, kgTxt: '', obsTxt: '', verFaltam: false, avisoNovas: [] });
-      if (g.mjs.some((m) => m.etapa === 'inseminacao')) { r.semS = semPadrao(); r.insS = insPadrao(); }
+      if (g.mjs.some((m) => m.etapa === 'inseminacao')) { r.semS = semPadrao(); r.insS = insPadrao(); r.parS = parPadrao(); r.cioA = null; r.gnrhA = null; }
       if (Math.abs(diasEntre(g.prev, hojeISO())) <= 2 && g.prev <= hojeISO()) r.data = g.prev;
       window.scrollTo(0, 0);
     });
@@ -320,6 +364,9 @@ document.addEventListener('click', (ev) => {
     r.sel = { a: a.id, m: sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id] };
   });
   if (acao === 'c-ins-op') return mexer((r) => { r.insS = v; });
+  // cio: o GnRH vem marcado pela regra (sem cio → GnRH sim; com cio → não); GnRH: troca à mão
+  if (acao === 'c-cio') return mexer((r) => { r.cioA = v === 'sim'; r.gnrhA = !r.cioA; });
+  if (acao === 'c-gnrh') return mexer((r) => { r.gnrhA = v === 'sim'; });
   if (acao === 'c-add') {
     let ok = false;
     mexer((r) => { ok = curralPorNaLista(r); });
@@ -342,7 +389,7 @@ document.addEventListener('click', (ev) => {
     $('.fundo')?.remove();
     return mexer((r) => {
       r.itens = (r.itens || []).filter((x) => x.a !== Number(v));
-      if (r.editando === Number(v)) { r.editando = null; r.num = ''; r.sel = null; r.kgTxt = ''; r.obsTxt = ''; }
+      if (r.editando === Number(v)) { r.editando = null; r.num = ''; r.sel = null; r.kgTxt = ''; r.obsTxt = ''; delete r.semA; delete r.parA; r.cioA = null; r.gnrhA = null; }
     });
   }
   if (acao === 'c-corrigir-sim') {
@@ -355,6 +402,9 @@ document.addEventListener('click', (ev) => {
       r.editando = a.id;
       r.num = a.n; r.sel = { a: a.id, m: x.m }; r.kgTxt = x.kg ? String(x.kg).replace('.', ',') : ''; r.obsTxt = x.obs || '';
       if (x.ia) r.semA = x.ia.sem; else delete r.semA;
+      r.parA = x.ia && x.ia.par ? x.ia.par : '';
+      r.cioA = x.ia && typeof x.ia.cio === 'boolean' ? x.ia.cio : null;
+      r.gnrhA = x.ia && typeof x.ia.gnrh === 'boolean' ? x.ia.gnrh : null;
       if (x.kg) r.pesar = true;
     });
     setTimeout(() => { $('#c-num')?.scrollIntoView({ block: 'center' }); }, 30);
@@ -365,7 +415,13 @@ document.addEventListener('input', (ev) => {
   const el = ev.target;
   if (!el.id || !el.id.startsWith('c-') || tipoAtual() !== 'curral') return;
   mexer((r) => {
-    if (el.id === 'c-num') { r.num = el.value; r.sel = null; delete r.semA; }
+    if (el.id === 'c-num') {
+      r.num = el.value; r.sel = null; delete r.semA;
+      if (r.editando == null) { r.cioA = null; r.gnrhA = null; }
+    }
+    if (el.id === 'c-par-s') r.parS = el.value;
+    // partida no cartão: vale para as próximas (na correção, só para esta vaca)
+    if (el.id === 'c-par') { if (r.editando != null) r.parA = el.value; else r.parS = el.value; }
     if (el.id === 'c-sem-s') r.semS = el.value;
     if (el.id === 'c-ins-s') r.insS = el.value;
     if (el.id === 'c-sem') r.semA = el.value;
@@ -378,7 +434,9 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Enter' || !ev.target.id || !ev.target.id.startsWith('c-') || tipoAtual() !== 'curral') return;
   ev.preventDefault();
-  if (ev.target.id === 'c-sem-s') { $('#c-ins-s')?.focus(); return; }
+  if (ev.target.id === 'c-sem-s') { $('#c-par-s')?.focus(); return; }
+  if (ev.target.id === 'c-par-s') { $('#c-ins-s')?.focus(); return; }
+  if (ev.target.id === 'c-par') { ev.target.blur(); return; }
   if (ev.target.id === 'c-ins-s') { ev.target.blur(); return; }
   const r = rasc('curral');
   if (ev.target.id === 'c-num' && r.pesar && $('#c-kg')) { $('#c-kg').focus(); return; }
