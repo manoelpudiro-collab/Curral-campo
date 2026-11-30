@@ -73,7 +73,10 @@ function nfItem(n) {
       <b>${esc(i.descricao || 'item')}</b><span>${esc([i.quantidade !== null && i.quantidade !== undefined ? `${Number(i.quantidade).toLocaleString('pt-BR')} ${i.unidade || ''}`.trim() : null,
         i.valor !== null && i.valor !== undefined ? brl(i.valor) : null, ...(i.lotes || []).map((l) => `partida ${l.lote || '—'}${l.validade ? ` · val. ${dt(l.validade)}` : ''}`)].filter(Boolean).join(' · '))}</span></p>`).join('')}</div>` : '';
   const detalhe = aberta ? `<div class="nf-det">
-      ${n.completa ? '' : '<p class="nota">Por enquanto a Receita mandou só o resumo (quem vendeu, data e valor). Os itens vêm numa próxima etapa.</p>'}
+      ${n.completa ? '' : `<p class="nota">${esc(n.ciencia_em ? `Ciência dada em ${dtc(n.ciencia_em.slice(0, 10))}. A nota completa (com os itens) chega numa das próximas buscas.`
+        : n.ciencia_motivo ? `A Receita ainda não aceitou a ciência (${n.ciencia_motivo}). O sistema tenta de novo.`
+          : 'Por enquanto veio só o resumo (quem vendeu, data e valor). Na próxima busca o sistema dá a ciência para a Receita liberar a nota completa.')}</p>`}
+      ${n.drive_em ? `<p class="nota">📁 Na pasta Notas fiscais do Drive (para a contadora) desde ${esc(dtc(n.drive_em.slice(0, 10)))}.</p>` : ''}
       ${itens}
       <p class="nota">${esc([n.natureza, n.emitente_cidade, n.numero ? `nota nº ${n.numero}` : null, n.tipo_nf === 0 ? 'nota de entrada (emitida por quem comprou de você)' : null].filter(Boolean).join(' · '))}</p>
       ${n.status === 'ignorada' ? `<button class="btn sec" data-acao="nf-marcar" data-id="${n.id}" data-valor="nova">Voltar para a lista</button>`
@@ -105,7 +108,7 @@ function telaNotas() {
       <dl class="linhas"><dt>Última busca</dt><dd>${esc(nfTextoBusca(d.busca))}</dd>
       ${d.busca && d.busca.proxima_apos && Date.parse(d.busca.proxima_apos) > Date.now() ? `<dt>Pode buscar de novo</dt><dd>${esc(nfDiaHora(d.busca.proxima_apos))}</dd>` : ''}</dl>
       <button class="btn sec" data-acao="nf-buscar" ${NF.enviando ? 'disabled' : ''}>${I.atualizar}Buscar agora</button>
-      <p class="nota">O sistema busca sozinho às 7h17 e às 19h17 e avisa no Telegram quando chega nota nova. A Receita guarda só os últimos 3 meses.</p>
+      <p class="nota">O sistema busca sozinho às 7h17 e às 19h17 e avisa no Telegram quando chega nota nova. A nota completa vai para a pasta Notas fiscais do Drive (às 8h e às 20h), separada por ano e mês, para a contadora.</p>
     </div>` : '';
   const lista = c ? `<div class="bloco-h"><p class="h2">Notas no seu CPF (${notas.length})</p>${ativas.length ? `<span class="nota">total ${esc(brl(total))}</span>` : ''}</div>
     ${notas.length ? `<div class="lista">${notas.map(nfItem).join('')}</div>` : '<p class="vazio">Nenhuma nota ainda.</p>'}` : '';
