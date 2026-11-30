@@ -4,7 +4,7 @@
 'use strict';
 
 const API = 'https://cstwrcymyfqyrjekhcie.supabase.co/functions/v1/app-campo';
-const VERSAO_APP = '2.17 · 29/11/2026';
+const VERSAO_APP = '2.18 · 30/11/2026';
 const CH = { chave: 'cd.chave', copia: 'cd.copia', usuario: 'cd.usuario', quando: 'cd.atualizado', recentes: 'cd.recentes', fazenda: 'cd.fazenda' };
 const ATUALIZAR_APOS_MIN = 10;
 
@@ -196,7 +196,7 @@ function precisaAtualizar() {
 }
 
 function sairDoAparelho(mensagem) {
-  for (const k of [CH.chave, CH.copia, CH.usuario, CH.quando, CH.recentes]) apagar(k);
+  for (const k of [CH.chave, CH.copia, CH.usuario, CH.quando, CH.recentes, 'cd.notas']) apagar(k);
   S.dados = null; S.idx = null; S.usuario = null; S.quando = null;
   history.replaceState(null, '', location.pathname + location.search);  // limpa o endereço sem redesenhar por cima do aviso
   desenhar(mensagem);
@@ -812,7 +812,8 @@ function telaMais() {
       <dt>Instalado na tela de início</dt><dd>${instalado() ? 'sim' : 'não'}</dd>
     </dl></div>
     ${instalado() ? '' : `<div class="dica"><b>Para funcionar sem internet</b><span>No Safari, toque em Compartilhar e depois em Adicionar à Tela de Início. Depois abra pelo ícone e entre de novo com um código.</span></div>`}
-    ${dono() ? `<button class="btn sec" data-ir="#relatorio">${I.pdf}Relatórios em PDF</button>` : ''}
+    ${dono() ? `<button class="btn sec" data-ir="#relatorio">${I.pdf}Relatórios em PDF</button>
+      <button class="btn sec" data-ir="#notas">${I.dinheiro}Notas fiscais (Receita)</button>` : ''}
     <button class="btn sec" data-acao="atualizar">Atualizar agora</button>
     <button class="btn perigo" data-acao="pedir-sair">Sair deste celular</button>
     <p class="nota">Sem internet, o app mostra a última cópia. Assim que pegar sinal, ele atualiza sozinho.</p>
@@ -853,11 +854,11 @@ function desenhar(mensagem) {
     return;
   }
   const r = rota();
-  if (!dono() && ['painel', 'lancar', 'relatorio'].includes(r.nome)) r.arg = null, r.nome = 'inicio';
-  const telas = { inicio: telaInicioVaqueiro, pastos: telaPastosVaqueiro, painel: () => telaPainel(r.arg), mapa: () => telaMapa(r.arg), buscar: telaBuscar, listas: telaListas, lista: () => telaLista(r.arg), agenda: telaAgenda, animal: () => telaAnimal(r.arg), mais: telaMais, lancar: () => telaLancar(r.arg), relatorio: telaRelatorio };
+  if (!dono() && ['painel', 'lancar', 'relatorio', 'notas'].includes(r.nome)) r.arg = null, r.nome = 'inicio';
+  const telas = { inicio: telaInicioVaqueiro, pastos: telaPastosVaqueiro, painel: () => telaPainel(r.arg), mapa: () => telaMapa(r.arg), buscar: telaBuscar, listas: telaListas, lista: () => telaLista(r.arg), agenda: telaAgenda, animal: () => telaAnimal(r.arg), mais: telaMais, lancar: () => telaLancar(r.arg), relatorio: telaRelatorio, notas: telaNotas };
   let abaGuardada = null;
   try { abaGuardada = sessionStorage.getItem('cd.aba'); } catch { /* nada */ }
-  const aba = r.nome === 'animal' || r.nome === 'relatorio' ? (abaGuardada || (r.nome === 'animal' ? 'buscar' : 'mais')) : r.nome === 'lista' || r.nome === 'listas' ? 'buscar' : r.nome === 'mapa' || r.nome === 'inicio' || r.nome === 'pastos' ? 'painel' : telas[r.nome] ? r.nome : 'painel';
+  const aba = r.nome === 'notas' ? 'mais' : r.nome === 'animal' || r.nome === 'relatorio' ? (abaGuardada || (r.nome === 'animal' ? 'buscar' : 'mais')) : r.nome === 'lista' || r.nome === 'listas' ? 'buscar' : r.nome === 'mapa' || r.nome === 'inicio' || r.nome === 'pastos' ? 'painel' : telas[r.nome] ? r.nome : 'painel';
   if (r.nome !== 'animal' && r.nome !== 'relatorio') { try { sessionStorage.setItem('cd.aba', aba); } catch { /* nada */ } }
   app.innerHTML = topo() + (telas[r.nome] || telas.painel)() + abas(aba);
   pintarCartoes(app); pintarBarras(app);

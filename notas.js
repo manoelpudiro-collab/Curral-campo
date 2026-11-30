@@ -1,0 +1,196 @@
+// Curral Digital — notas fiscais do CPF do produtor (Receita) e o certificado digital. Só para o dono (app 2.18, 30/11/2026).
+// Mais › Notas fiscais. Precisa de internet para mandar o certificado e buscar; sem internet mostra a última lista vista.
+// O arquivo .pfx e a senha vão direto para a função notas-fiscais (cofre do sistema); a senha não fica guardada em lugar nenhum.
+const CH_NOTAS = 'cd.notas';
+const NF = { dados: undefined, quando: null, carregando: false, enviando: false, erro: null, msg: null, trocar: false, aberta: null, arquivo: null };
+const nfDados = () => { if (NF.dados === undefined) NF.dados = lerJSON(CH_NOTAS, null); return NF.dados; };
+
+async function nfPedir(corpo, espera = 60000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), espera);
+  try {
+    const r = await fetch(API.replace('/app-campo', '/notas-fiscais'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-curral-chave': ler(CH.chave) || '' },
+      body: JSON.stringify(corpo), cache: 'no-store', signal: ctrl.signal });
+    const j = await r.json().catch(() => ({ ok: false, motivo: 'resposta_invalida' }));
+    return { status: r.status, j };
+  } finally { clearTimeout(t); }
+}
+
+function nfGuardar(j) {
+  if (!j || !j.ok) return;
+  NF.dados = { certificado: j.certificado, busca: j.busca, notas: j.notas || [] };
+  NF.quando = Date.now();
+  gravar(CH_NOTAS, JSON.stringify(NF.dados));
+}
+
+function nfRedesenhar() { if (rota().nome === 'notas') { const y = window.scrollY; desenhar(); window.scrollTo(0, y); } }
+
+async function nfCarregar(forcar = false) {
+  if (NF.carregando || !navigator.onLine) return;
+  if (!forcar && NF.quando && Date.now() - NF.quando < 60000) return;
+  NF.carregando = true; NF.erro = null;
+  try {
+    const { status, j } = await nfPedir({ acao: 'estado' }, 25000);
+    if (j.ok) nfGuardar(j);
+    else NF.erro = status === 401 ? 'A chave deste aparelho não vale mais. Saia e entre de novo com um código do bot (/app).' : (j.texto || 'Não consegui buscar agora.');
+  } catch { NF.erro = 'Sem resposta do sistema agora. Tente de novo.'; }
+  NF.carregando = false; NF.quando = Date.now();
+  nfRedesenhar();
+}
+
+const nfDiaHora = (iso) => (iso ? horaDe(iso) : '—');
+const nfCpf = (fim) => (fim ? `***.***.*${fim.slice(0, 2)}-${fim.slice(2)}` : '—');
+
+function nfTextoBusca(b) {
+  if (!b || !b.ultima) return 'Ainda não buscou.';
+  const quando = nfDiaHora(b.ultima);
+  if (b.cstat === '137') return `${quando}: nada novo.`;
+  if (b.cstat === '138') return `${quando}: notas recebidas.`;
+  return `${quando}: ${b.motivo || 'sem resposta'}`;
+}
+
+function nfFormCertificado(temCert) {
+  return `<div class="bloco nf-form">
+    ${temCert ? '<p class="h2">Trocar o certificado</p>' : `<p class="h2">Mandar o certificado</p>
+      <p class="nota">Use o arquivo do certificado A1 (termina em <b>.pfx</b> ou <b>.p12</b>) e a senha dele. Se o arquivo está no computador,
+      abra este app no computador (mesmo endereço), entre com um código do bot (<b>/app</b>) e mande por lá.</p>`}
+    <label class="btn sec arquivo" id="nf-arquivo-rot"><input type="file" id="nf-arquivo" accept=".pfx,.p12,application/x-pkcs12">
+      <span id="nf-arquivo-nome">${NF.arquivo ? `📎 ${esc(NF.arquivo.name)}` : 'Escolher o arquivo do certificado'}</span></label>
+    <label class="campo"><span>Senha do certificado</span><input type="password" id="nf-senha" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
+    <button class="btn" data-acao="nf-enviar" ${NF.enviando ? 'disabled' : ''}>${NF.enviando ? 'Guardando e buscando as notas…' : 'Guardar no cofre'}</button>
+    ${temCert ? '<button class="btn sec" data-acao="nf-cancelar-troca">Cancelar</button>' : ''}
+    <p class="nota">🔒 O arquivo e a senha vão direto para o cofre do sistema, pela internet protegida. A senha não fica guardada.
+      O sistema usa o certificado só para buscar as suas notas na Receita.</p>
+  </div>`;
+}
+
+function nfItem(n) {
+  const sit = n.situacao === 'cancelada' ? '<span class="pilula atencao">cancelada</span>'
+    : n.status === 'ignorada' ? '<span class="pilula neutro">não é da fazenda</span>'
+      : n.completa ? '<span class="pilula ok">com itens</span>' : '<span class="pilula neutro">resumo</span>';
+  const aberta = NF.aberta === n.id;
+  const itens = aberta && n.completa && Array.isArray(n.itens) ? `<div class="nf-itens">${n.itens.map((i) => `<p class="nf-linha">
+      <b>${esc(i.descricao || 'item')}</b><span>${esc([i.quantidade !== null && i.quantidade !== undefined ? `${Number(i.quantidade).toLocaleString('pt-BR')} ${i.unidade || ''}`.trim() : null,
+        i.valor !== null && i.valor !== undefined ? brl(i.valor) : null, ...(i.lotes || []).map((l) => `partida ${l.lote || '—'}${l.validade ? ` · val. ${dt(l.validade)}` : ''}`)].filter(Boolean).join(' · '))}</span></p>`).join('')}</div>` : '';
+  const detalhe = aberta ? `<div class="nf-det">
+      ${n.completa ? '' : '<p class="nota">Por enquanto a Receita mandou só o resumo (quem vendeu, data e valor). Os itens vêm numa próxima etapa.</p>'}
+      ${itens}
+      <p class="nota">${esc([n.natureza, n.emitente_cidade, n.numero ? `nota nº ${n.numero}` : null, n.tipo_nf === 0 ? 'nota de entrada (emitida por quem comprou de você)' : null].filter(Boolean).join(' · '))}</p>
+      ${n.status === 'ignorada' ? `<button class="btn sec" data-acao="nf-marcar" data-id="${n.id}" data-valor="nova">Voltar para a lista</button>`
+        : n.status === 'nova' ? `<button class="btn sec" data-acao="nf-marcar" data-id="${n.id}" data-valor="ignorada">Não é da fazenda</button>` : ''}
+    </div>` : '';
+  return `<button class="item nf-item" data-acao="nf-abrir" data-id="${n.id}" aria-expanded="${aberta}">
+      <span><span class="item-n">${esc((n.emitente_nome || 'emitente sem nome').slice(0, 42))}</span>
+      <span class="item-m">${esc(dt((n.data_emissao || '').slice(0, 10)))} · ${n.valor !== null && n.valor !== undefined ? esc(brl(n.valor)) : 'R$ —'}${n.tipo_nf === 0 ? ' · entrada' : ''}</span></span>
+      ${sit}${I.seta}</button>${detalhe}`;
+}
+
+function telaNotas() {
+  if (navigator.onLine) setTimeout(() => nfCarregar(), 0);
+  const d = nfDados();
+  const c = d && d.certificado;
+  const venceLogo = c && c.valido_ate && (Date.parse(c.valido_ate) - Date.now()) < 30 * 864e5;
+  const notas = (d && d.notas) || [];
+  const ativas = notas.filter((n) => n.status !== 'ignorada' && n.situacao !== 'cancelada');
+  const total = ativas.reduce((s, n) => s + (Number(n.valor) || 0), 0);
+  const certBloco = c ? `<div class="bloco"><div class="bloco-h"><p class="h2">Certificado digital</p><span class="pilula ok">no cofre</span></div>
+      <dl class="linhas">
+        <dt>Nome</dt><dd>${esc(c.nome || '—')}</dd>
+        <dt>CPF</dt><dd>${esc(nfCpf(c.cpf_final))}</dd>
+        <dt>Vale até</dt><dd>${esc(dt((c.valido_ate || '').slice(0, 10)))}${venceLogo ? ' <span class="pilula atencao">vence logo</span>' : ''}</dd>
+      </dl>
+      ${NF.trocar ? '' : '<button class="btn sec" data-acao="nf-trocar">Trocar o certificado</button>'}
+    </div>${NF.trocar ? nfFormCertificado(true) : ''}` : nfFormCertificado(false);
+  const buscaBloco = c ? `<div class="bloco"><p class="h2">Busca na Receita</p>
+      <dl class="linhas"><dt>Última busca</dt><dd>${esc(nfTextoBusca(d.busca))}</dd>
+      ${d.busca && d.busca.proxima_apos && Date.parse(d.busca.proxima_apos) > Date.now() ? `<dt>Pode buscar de novo</dt><dd>${esc(nfDiaHora(d.busca.proxima_apos))}</dd>` : ''}</dl>
+      <button class="btn sec" data-acao="nf-buscar" ${NF.enviando ? 'disabled' : ''}>${I.atualizar}Buscar agora</button>
+      <p class="nota">O sistema busca sozinho às 7h17 e às 19h17 e avisa no Telegram quando chega nota nova. A Receita guarda só os últimos 3 meses.</p>
+    </div>` : '';
+  const lista = c ? `<div class="bloco-h"><p class="h2">Notas no seu CPF (${notas.length})</p>${ativas.length ? `<span class="nota">total ${esc(brl(total))}</span>` : ''}</div>
+    ${notas.length ? `<div class="lista">${notas.map(nfItem).join('')}</div>` : '<p class="vazio">Nenhuma nota ainda.</p>'}` : '';
+  return `<section class="pagina">
+    <button class="voltar" data-acao="voltar">${I.voltar}Voltar</button>
+    <h1 class="h1">Notas fiscais</h1>
+    ${navigator.onLine ? '' : '<div class="dica"><b>Sem internet</b><span>Mostrando a última lista vista neste aparelho. Para mandar o certificado ou buscar, precisa de sinal.</span></div>'}
+    ${NF.msg ? `<div class="dica nf-msg ${NF.msg.ok ? 'nf-ok' : ''}"><b>${esc(NF.msg.titulo)}</b><span>${esc(NF.msg.texto)}</span></div>` : ''}
+    ${NF.erro ? `<p class="aviso-t">${esc(NF.erro)}</p>` : ''}
+    ${!d && NF.carregando ? '<p class="vazio">Buscando…</p>' : ''}
+    ${!d && !NF.carregando && !navigator.onLine ? '<p class="vazio">Ainda não há nada guardado neste aparelho.</p>' : ''}
+    ${d || NF.erro ? certBloco : ''}${d ? buscaBloco + lista : ''}
+  </section>`;
+}
+
+async function nfBase64(arquivo) {
+  const b = new Uint8Array(await arquivo.arrayBuffer());
+  let s = '';
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function nfResumoBusca(b) {
+  if (!b) return 'A busca não respondeu; o sistema tenta de novo no próximo horário.';
+  if (b.ok) return b.novas ? `${b.novas} nota${b.novas === 1 ? '' : 's'} nova${b.novas === 1 ? '' : 's'}${b.avisadas ? ' (aviso mandado no Telegram)' : ''}.` : 'Nenhuma nota nova.';
+  return b.texto || 'A Receita não respondeu agora.';
+}
+
+async function nfEnviar() {
+  const arq = ($('#nf-arquivo') && $('#nf-arquivo').files[0]) || NF.arquivo;
+  const senha = $('#nf-senha') ? $('#nf-senha').value : '';
+  if (!navigator.onLine) { NF.msg = { titulo: 'Sem internet', texto: 'Para mandar o certificado, precisa de sinal.' }; return nfRedesenhar(); }
+  if (!arq) { NF.msg = { titulo: 'Falta o arquivo', texto: 'Escolha o arquivo do certificado (.pfx ou .p12).' }; return nfRedesenhar(); }
+  if (!senha) { NF.msg = { titulo: 'Falta a senha', texto: 'Digite a senha do certificado.' }; return nfRedesenhar(); }
+  if (arq.size > 200000) { NF.msg = { titulo: 'Arquivo grande demais', texto: 'Esse arquivo não parece um certificado A1 (.pfx ou .p12).' }; return nfRedesenhar(); }
+  NF.enviando = true; NF.msg = null; nfRedesenhar();
+  try {
+    const pfx = await nfBase64(arq);
+    const { j } = await nfPedir({ acao: 'certificado', pfx, senha }, 120000);
+    if (j.ok) {
+      nfGuardar(j); NF.trocar = false; NF.arquivo = null;
+      NF.msg = { ok: true, titulo: 'Certificado guardado no cofre ✅', texto: `Primeira busca: ${nfResumoBusca(j.primeira_busca)}` };
+    } else NF.msg = { titulo: 'Não guardei', texto: j.texto || 'Não consegui guardar o certificado. Tente de novo.' };
+  } catch { NF.msg = { titulo: 'Sem resposta', texto: 'O sistema não respondeu. Confira a internet e tente de novo.' }; }
+  NF.enviando = false;
+  nfRedesenhar();
+}
+
+async function nfBuscar() {
+  if (!navigator.onLine) { NF.msg = { titulo: 'Sem internet', texto: 'Para buscar na Receita, precisa de sinal.' }; return nfRedesenhar(); }
+  NF.enviando = true; NF.msg = null; nfRedesenhar();
+  try {
+    const { j } = await nfPedir({ acao: 'buscar' }, 120000);
+    if (j.ok) nfGuardar(j);
+    const b = j.busca_agora;
+    NF.msg = { ok: !!(b && b.ok), titulo: b && b.ok ? 'Busca feita' : 'Busca não feita', texto: nfResumoBusca(b) };
+  } catch { NF.msg = { titulo: 'Sem resposta', texto: 'O sistema não respondeu. Tente de novo.' }; }
+  NF.enviando = false;
+  nfRedesenhar();
+}
+
+async function nfMarcar(id, status) {
+  if (!navigator.onLine) { NF.msg = { titulo: 'Sem internet', texto: 'Para mudar a nota, precisa de sinal.' }; return nfRedesenhar(); }
+  try {
+    const { j } = await nfPedir({ acao: 'marcar', id, status }, 25000);
+    if (j.ok) { nfGuardar(j); NF.msg = null; } else NF.msg = { titulo: 'Não mudei', texto: j.texto || 'Tente de novo.' };
+  } catch { NF.msg = { titulo: 'Sem resposta', texto: 'Tente de novo.' }; }
+  nfRedesenhar();
+}
+
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-acao^="nf-"]');
+  if (!b) return;
+  const acao = b.dataset.acao;
+  if (acao === 'nf-enviar') nfEnviar();
+  else if (acao === 'nf-buscar') nfBuscar();
+  else if (acao === 'nf-trocar') { NF.trocar = true; NF.msg = null; nfRedesenhar(); }
+  else if (acao === 'nf-cancelar-troca') { NF.trocar = false; NF.arquivo = null; nfRedesenhar(); }
+  else if (acao === 'nf-abrir') { const id = Number(b.dataset.id); NF.aberta = NF.aberta === id ? null : id; nfRedesenhar(); }
+  else if (acao === 'nf-marcar') nfMarcar(Number(b.dataset.id), b.dataset.valor);
+});
+document.addEventListener('change', (ev) => {
+  if (ev.target.id !== 'nf-arquivo') return;
+  const f = ev.target.files[0];
+  NF.arquivo = f || null;
+  const rot = $('#nf-arquivo-nome');
+  if (rot) rot.textContent = f ? `📎 ${f.name}` : 'Escolher o arquivo do certificado';
+});
