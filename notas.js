@@ -3,8 +3,9 @@
 // O arquivo .pfx e a senha vão direto para a função notas-fiscais (cofre do sistema); a senha não fica guardada em lugar nenhum.
 // App 2.20 (01/12): só é da fazenda a nota com a inscrição estadual da fazenda; sem ela, "parece da fazenda — confira"
 // (botões "É da fazenda" / "Não é da fazenda") ou "fora da fazenda" (escondidas atrás de um botão).
+// App 2.21 (02/12, pedido do produtor): botões de mês (Dez 2026, Nov 2026…) — mostra só as notas do mês escolhido, com o total do mês.
 const CH_NOTAS = 'cd.notas';
-const NF = { dados: undefined, quando: null, carregando: false, enviando: false, erro: null, msg: null, trocar: false, aberta: null, arquivo: null, verFora: false };
+const NF = { dados: undefined, quando: null, carregando: false, enviando: false, erro: null, msg: null, trocar: false, aberta: null, arquivo: null, verFora: false, mes: null };
 const nfDados = () => { if (NF.dados === undefined) NF.dados = lerJSON(CH_NOTAS, null); return NF.dados; };
 
 async function nfPedir(corpo, espera = 60000) {
@@ -67,6 +68,15 @@ function nfFormCertificado(temCert) {
 }
 
 const nfFora = (n) => n.status === 'ignorada';
+// mês da nota (AAAA-MM): a função manda a data já no horário da fazenda; data antiga em UTC (guardada no aparelho) é acertada para UTC−3
+const nfMes = (n) => {
+  const d = String(n.data_emissao || '');
+  if (!/^\d{4}-\d{2}/.test(d)) return '';
+  return /Z$|[+-]\d{2}:?\d{2}$/.test(d) ? new Date(Date.parse(d) - 3 * 3600e3).toISOString().slice(0, 7) : d.slice(0, 7);
+};
+const NF_MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const nfNomeMes = (m) => (m ? `${NF_MESES[Number(m.slice(5, 7)) - 1]} de ${m.slice(0, 4)}` : 'sem data');
+const nfMesCurto = (m) => (m ? `${NF_MESES[Number(m.slice(5, 7)) - 1].slice(0, 3).replace(/^./, (c) => c.toUpperCase())} ${m.slice(0, 4)}` : 'Sem data');
 const nfParece = (n) => !nfFora(n) && n.da_fazenda === 'parece';
 
 function nfItem(n) {
@@ -100,7 +110,10 @@ function telaNotas() {
   const d = nfDados();
   const c = d && d.certificado;
   const venceLogo = c && c.valido_ate && (Date.parse(c.valido_ate) - Date.now()) < 30 * 864e5;
-  const notas = (d && d.notas) || [];
+  const todas = (d && d.notas) || [];
+  const meses = [...new Set(todas.map(nfMes))].sort().reverse();
+  if (!meses.includes(NF.mes)) NF.mes = meses[0] ?? null;
+  const notas = todas.filter((n) => nfMes(n) === NF.mes);
   const principais = notas.filter((n) => !nfFora(n));
   const fora = notas.filter(nfFora);
   const parece = principais.filter(nfParece);
@@ -124,7 +137,9 @@ function telaNotas() {
         : rec && rec.fase === 'fim' && rec.terminada_em ? `<p class="nota">📦 Notas de ${esc(dtc(String(rec.de).slice(0, 10)))} a ${esc(dtc(String(rec.ate).slice(0, 10)))} buscadas de volta (terminou em ${esc(dtc(String(rec.terminada_em).slice(0, 10)))}).</p>` : ''}
       <p class="nota">O sistema busca sozinho às 7h17 e às 19h17 e avisa no Telegram quando chega nota nova. ${ie ? `Só é da fazenda a nota com a inscrição estadual ${esc(ie)}; ` : ''}a nota da fazenda vai para a pasta Notas fiscais do Drive (às 8h e às 20h), separada por ano e mês, para a contadora.</p>
     </div>` : '';
-  const lista = c ? `<div class="bloco-h"><p class="h2">Notas no seu CPF (${principais.length})</p>${daFazenda.length ? `<span class="nota">da fazenda ${esc(brl(total))}</span>` : ''}</div>
+  const chipsMes = meses.length ? `<div class="chips nf-meses" role="group" aria-label="Mês">${meses.map((m) =>
+    `<button class="chip" data-acao="nf-mes" data-valor="${esc(m)}" aria-pressed="${m === NF.mes}">${esc(nfMesCurto(m))}${todas.some((n) => nfMes(n) === m && nfParece(n)) ? ' ⚠️' : ''}</button>`).join('')}</div>` : '';
+  const lista = c ? `${chipsMes}<div class="bloco-h"><p class="h2">${esc(nfNomeMes(NF.mes).replace(/^./, (x) => x.toUpperCase()))} (${principais.length})</p>${daFazenda.length ? `<span class="nota">${daFazenda.length} da fazenda · ${esc(brl(total))}</span>` : ''}</div>
     ${parece.length ? `<div class="dica nf-parece"><b>⚠️ ${parece.length} ${parece.length === 1 ? 'nota sem a inscrição da fazenda parece' : 'notas sem a inscrição da fazenda parecem'} ser da fazenda</b><span>Abra e diga se é ou não é.</span></div>` : ''}
     ${principais.length ? `<div class="lista">${principais.map(nfItem).join('')}</div>` : '<p class="vazio">Nenhuma nota ainda.</p>'}
     ${fora.length ? `<button class="btn sec" data-acao="nf-ver-fora">${NF.verFora ? 'Esconder' : 'Ver'} ${fora.length === 1 ? 'a nota' : `as ${fora.length} notas`} fora da fazenda (sem a inscrição)</button>
@@ -207,6 +222,7 @@ document.addEventListener('click', (ev) => {
   else if (acao === 'nf-abrir') { const id = Number(b.dataset.id); NF.aberta = NF.aberta === id ? null : id; nfRedesenhar(); }
   else if (acao === 'nf-marcar') nfMarcar(Number(b.dataset.id), b.dataset.valor);
   else if (acao === 'nf-ver-fora') { NF.verFora = !NF.verFora; nfRedesenhar(); }
+  else if (acao === 'nf-mes') { NF.mes = b.dataset.valor; NF.aberta = null; NF.verFora = false; nfRedesenhar(); }
 });
 document.addEventListener('change', (ev) => {
   if (ev.target.id !== 'nf-arquivo') return;

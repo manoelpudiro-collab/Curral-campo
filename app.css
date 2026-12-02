@@ -514,3 +514,4 @@ button { font: inherit; color: inherit; }
 .nf-linha span { color: var(--apagado); font-size: 13px; }
 .dica.nf-ok { background: color-mix(in srgb, var(--bom) 14%, var(--cartao)); border-color: color-mix(in srgb, var(--bom) 45%, var(--linha)); }
 .dica.nf-ok b { color: var(--bom); }
+.nf-meses { margin: 6px 0 10px; }
