@@ -638,7 +638,7 @@ function pendentesDoAnimal(a) {
       l.push({ d: d.data, t: `Vacina/remédio · ${d.nome || (prodPorId(d.prod) || {}).nome || ''}` });
     }
     if (x.tipo === 'curral') for (const it of d.itens || []) {
-      if (it.a === a.id) l.push({ d: d.data, t: `Curral · ${(it.m || []).length} etapa(s) feita(s)${it.ia ? ` · ${textoIA(it.ia)}` : ''}${it.kg ? ` · ${kg(it.kg)}` : ''}` });
+      if (it.a === a.id) l.push({ d: d.data, t: `Curral · ${(it.m || []).length} etapa(s) feita(s)${it.ia ? ` · ${textoIA(it.ia)}` : ''}${it.ecg ? ` · ${textoECG(it.ecg)}` : ''}${it.kg ? ` · ${kg(it.kg)}` : ''}` });
     }
     if (x.tipo === 'desmama') for (const it of d.itens || []) {
       if (it.a === a.id) l.push({ d: d.data, t: `Desmama · ${kg(it.kg)}${it.brinco ? ` · brinco novo ${it.brinco}` : ''}` });

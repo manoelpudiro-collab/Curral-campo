@@ -355,7 +355,25 @@ function estacaoDeMonta() {
   const cioGn = (i) => (i.cio === true ? (i.gnrh ? 'Deu cio · tomou GnRH' : 'Deu cio')
     : i.cio === false ? (i.gnrh === false ? 'Sem cio · sem GnRH' : 'Sem cio · tomou GnRH') : null);
   const temPar = ins.some((i) => i.par), temCio = ins.some((i) => typeof i.cio === 'boolean');
-  return { prots, semen: grupo('sem'), insem: grupo('ins'),
+  // eCG de cada animal (2.22, pedido do produtor 02/12): FOLI-REC × ECEGON por categoria, com a lista de cada um
+  const cadastro = new Set((S.dados.produtos || []).map((p) => p.nome));
+  const ecg = new Map();
+  for (const x of S.dados.aplicacoes) {
+    const m = S.idx.manejos.get(x[0]);
+    if (x[2] !== 'aplicado' || !m || m.etapa !== 'eCG') continue;
+    const a = S.idx.porId.get(x[1]);
+    const prod = (x[5] && (!cadastro.size || cadastro.has(x[5])) ? x[5] : m.prod) || 'eCG';
+    const cat = a && a.c === 'novilha' ? 'novilhas' : 'vacas';
+    const k = `${prod} · ${cat}`;
+    const g = ecg.get(k) || { k, prod, p: 0, t: 0, n: 0, pos: [], neg: [], sem: [] };
+    const ia = ins.filter((i) => i.a === x[1] && i.prot === m.prot).sort((y, z) => (y.d || '').localeCompare(z.d || '')).pop();
+    const nm = a ? a.n : '?';
+    g.n++;
+    if (ia && ia.dg) { g.t++; if (ia.dg === 'positivo') { g.p++; g.pos.push(nm); } else g.neg.push(nm); } else g.sem.push(nm);
+    ecg.set(k, g);
+  }
+  const ecgL = [...ecg.values()].sort((x, y) => x.prod.localeCompare(y.prod) || x.k.localeCompare(y.k));
+  return { prots, semen: grupo('sem'), insem: grupo('ins'), ecg: ecgL,
     partida: temPar ? grupo((i) => (i.par ? `${i.sem || 'sêmen'} · partida ${i.par}` : null)) : null,
     cio: temCio ? grupo(cioGn) : null, vazias, porMes: [...porMes].sort((a, b) => a[0].localeCompare(b[0])), h };
 }
@@ -384,8 +402,22 @@ function blocosEstacao() {
     ${E.partida ? bloco('Concepção por partida do sêmen', 'IATF com DG', tabela(E.partida, 'concepção')) : ''}
     ${bloco('Concepção por inseminador', 'IATF com DG', tabela(E.insem, 'concepção'))}
     ${E.cio ? bloco('Concepção por cio e GnRH', 'IATF com DG', tabela(E.cio, 'concepção')) : ''}
+    ${E.ecg.length ? bloco('Concepção por eCG', 'FOLI-REC × ECEGON', blocoECG(E.ecg)) : ''}
     ${bloco('Vazias depois da estação', 'candidatas a descarte', `${vaz}<p class="nota">Último DG deu vazia, feito 20 dias ou mais depois do D0 do protocolo dela. Quem decide o descarte é você.</p>`)}
     ${bloco('Partos previstos por mês', '290 dias depois da concepção', meses)}`;
+}
+
+// eCG × DG: uma linha por produto e categoria; embaixo, a lista de cada um (prenhas, vazias, sem DG)
+function blocoECG(l) {
+  const ord = (v) => v.slice().sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true }));
+  const linhas = linhasLista(l.map((g) => ({ t: esc(g.k),
+    s: esc([`${F.int(g.n)} ${g.n === 1 ? 'tomou' : 'tomaram'}`, g.t ? `${F.int(g.p)} ${g.p === 1 ? 'prenha' : 'prenhas'} de ${F.int(g.t)} com DG` : 'esperando DG'].join(' · ')),
+    v: g.t ? `${esc(pctE(g.p, g.t))}<small>concepção</small>` : '' })), '');
+  const listas = l.map((g) => `<details class="tempo-mais"><summary>${esc(g.k)} (${F.int(g.n)}): ver os animais</summary>
+    ${g.pos.length ? `<p class="nota"><b>Prenhas (${g.pos.length}):</b> ${esc(ord(g.pos).join(', '))}</p>` : ''}
+    ${g.neg.length ? `<p class="nota"><b>Vazias (${g.neg.length}):</b> ${esc(ord(g.neg).join(', '))}</p>` : ''}
+    ${g.sem.length ? `<p class="nota"><b>Sem DG ainda (${g.sem.length}):</b> ${esc(ord(g.sem).join(', '))}</p>` : ''}</details>`).join('');
+  return `${linhas}${listas}<p class="nota">Concepção da IATF de quem tomou cada eCG (DG da IATF do mesmo protocolo). Compare vaca com vaca e novilha com novilha.</p>`;
 }
 
 function secReproducao() {

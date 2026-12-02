@@ -6,6 +6,9 @@
 // Dia da IATF (etapa 3): a sessão pede o sêmen (ou touro) e o inseminador; vale para todas, e cada vaca pode levar outro sêmen.
 // Desde o app 2.17 (pedido do produtor, 28/11): cada vaca leva também a partida do sêmen (fica a mesma para as próximas;
 // mudou numa vaca, as seguintes seguem a nova), se deu cio (sim/não) e se tomou GnRH (marcado sozinho: sem cio → sim; com cio → não).
+// Desde o app 2.22 (pedido do produtor, 02/12, para o D8 de 03/12): na etapa eCG cada animal leva o produto escolhido
+// (FOLI-REC, o do manejo, ou ECEGON, sobra da estação passada; os produtos com função eCG no cadastro). O produto segue para
+// os próximos até trocar (como a partida do sêmen); a dose vem pelo produto e pela categoria (vaca/novilha) e muda à mão só no animal.
 'use strict';
 
 const ORDEM_ETAPA = ['inducao', 'implante', 'retirada_implante', 'cipionato', 'prostaglandina', 'eCG', 'aplicacao', 'inseminacao', 'repasse', 'outro'];
@@ -129,6 +132,49 @@ function camposIAVaca(r, corrigindo) {
       ${typeof r.cioA === 'boolean' ? `<small class="nota">${r.gnrhA === !r.cioA ? 'Marcado pelo cio' : 'Trocado à mão'}: toque para trocar.</small>` : ''}</div>`;
 }
 const padraoDo = (a, r) => { const st = linhasDo(a, r); return r.on.filter((id) => st.get(id) === 'previsto'); };
+
+// ------------------------------------------------------------------ eCG por animal (2.22)
+const idECG = (r) => (r.on || []).find((id) => (S.idx.manejos.get(id) || {}).etapa === 'eCG') || null;
+// opções: o produto do manejo primeiro, depois os do cadastro com função eCG
+function opcoesECG(r) {
+  const m = S.idx.manejos.get(idECG(r)) || {};
+  const doManejo = String(m.prod || '').toUpperCase();
+  const l = (S.dados.produtos || []).filter((p) => p.func === 'eCG').map((p) => String(p.nome).toUpperCase());
+  return [...new Set([doManejo, ...l].filter(Boolean))].sort((x, y) => (x === doManejo ? -1 : y === doManejo ? 1 : x.localeCompare(y, 'pt-BR')));
+}
+const ecgSessao = (r) => r.ecgS || opcoesECG(r)[0] || '';
+const ehNovilha = (a) => !!a && a.c === 'novilha';
+// dose pelo cadastro do produto ("vacas 1,5 ml · novilhas 1 ml"); se não achar, a dose do manejo
+function doseECG(r, a, prod) {
+  const m = S.idx.manejos.get(idECG(r)) || {};
+  const p = (S.dados.produtos || []).find((x) => String(x.nome).toUpperCase() === prod) || {};
+  const txt = String(p.dose || '');
+  const x = txt.match(ehNovilha(a) ? /novilhas?\s*(\d+(?:[,.]\d+)?)\s*ml/i : /vacas?\s*(\d+(?:[,.]\d+)?)\s*ml/i)
+    || (prod === String(m.prod || '').toUpperCase() && m.dose ? String(m.dose).match(/(\d+(?:[,.]\d+)?)/) : null)
+    || txt.match(/(\d+(?:[,.]\d+)?)\s*ml/i);
+  return x ? x[1].replace('.', ',') : '';
+}
+const mlBR = (n) => `${String(Math.round(n * 100) / 100).replace('.', ',')} ml`;
+function campoECG(r) {
+  if (!idECG(r)) return '';
+  const ops = opcoesECG(r), p = ecgSessao(r);
+  const doses = ops.map((o) => `${o}: vaca ${doseECG(r, { c: 'matriz' }, o) || '?'} ml · novilha ${doseECG(r, { c: 'novilha' }, o) || '?'} ml`).join('; ');
+  return `<div class="bloco curral-ia"><h2 class="h2">${I.repro}eCG</h2>
+    <div class="chips">${ops.map((o) => `<button class="chip" data-acao="c-ecg-s" data-valor="${esc(o)}" aria-pressed="${o === p}">${esc(o)}</button>`).join('')}</div>
+    ${ops.length < 2 ? '<p class="nota aviso-t">Só tem um eCG na cópia do celular. Se for usar outro, atualize com internet.</p>' : ''}
+    <p class="nota">O eCG escolhido vale para os próximos até trocar (aqui ou no cartão do animal). Dose: ${esc(doses)}. Dá para mudar a dose em cada animal.</p></div>`;
+}
+// cartão do animal: produto (segue para os próximos; na correção, só deste) e a dose dele
+function camposECGVaca(r, a, corrigindo) {
+  const ops = opcoesECG(r);
+  const p = corrigindo && r.ecgA ? r.ecgA : ecgSessao(r);
+  const dose = r.ecgDose != null ? r.ecgDose : doseECG(r, a, p);
+  return `<div class="campo"><span>eCG${corrigindo ? ' (só deste animal)' : ' (segue para os próximos)'}</span><div class="chips">${ops.map((o) =>
+      `<button class="chip" data-acao="c-ecg-op" data-valor="${esc(o)}" aria-pressed="${o === p}">${esc(o)}</button>`).join('')}</div></div>
+    <label class="campo"><span>Dose do ${esc(p)} (ml) · ${ehNovilha(a) ? 'novilha' : 'vaca'}</span><input id="c-ecg-dose" inputmode="decimal" autocomplete="off"
+      enterkeyhint="done" value="${esc(dose)}" placeholder="ml"></label>`;
+}
+const textoECG = (e) => (e ? `eCG ${e.p} ${e.d}` : '');
 function naFila(id, r) {
   return fila().some((x) => x.tipo === 'curral' && (x.dados.manejos || []).some((m) => r.on.includes(m)) && (x.dados.itens || []).some((it) => it.a === id));
 }
@@ -181,6 +227,7 @@ FORMS.curral = function (r) {
       <button class="chip" data-acao="c-pesar" aria-pressed="${!!r.pesar}">${I.balanca}Pesar também</button></div>
       ${fora.length ? `<p class="nota aviso-t">Fora desta sessão (continua prevista): ${esc(fora.map(nomeEtapaC).join(', '))}</p>` : ''}</div>
     ${campoIA(r)}
+    ${campoECG(r)}
     <div class="curral-conta"><span><b>${itens.length}</b> ${itens.length === 1 ? 'passou' : 'passaram'}</span>
       <span>faltam <b>${faltam.length}</b>${faltam.length ? ` <button class="link" data-acao="c-faltam">${r.verFaltam ? 'esconder' : 'ver'}</button>` : ''}</span></div>
     ${r.verFaltam && faltam.length ? `<p class="nota">${esc(faltam.map((a) => a.n).join(', '))}</p>` : ''}
@@ -192,7 +239,7 @@ FORMS.curral = function (r) {
       const nao = (x.n || []).map((id) => nomes.get(id)).filter(Boolean);
       return `<div class="item item-fixo"><span><span class="item-t">${esc(a ? a.n : '?')} · ${x.m.length} de ${r.on.length} etapas${x.kg ? ` · ${esc(kg(x.kg))}` : ''}</span>
         <span class="item-m${nao.length || x.aviso ? ' aviso-t' : ''}">${esc([nao.length ? `⚠️ não fez: ${nao.join(', ')}` : null, x.aviso ? `⚠️ ${x.aviso}` : null,
-          x.ia ? textoIA(x.ia) : null, x.obs].filter(Boolean).join(' · ') || (a ? resumo(a) : ''))}</span></span>
+          x.ia ? textoIA(x.ia) : null, x.ecg ? textoECG(x.ecg) : null, x.obs].filter(Boolean).join(' · ') || (a ? resumo(a) : ''))}</span></span>
         ${r.editando === x.a ? '<span class="acoes-item"><b class="aviso-t">✏️ corrigindo</b></span>'
           : `<span class="acoes-item"><button class="link" data-acao="c-corrigir" data-valor="${x.a}">corrigir</button>
         <button class="link perigo-t" data-acao="c-tirar" data-valor="${x.a}">tirar</button></span>`}</div>`; }).join('')}</div></div>` : ''}
@@ -229,6 +276,7 @@ function cartaoCurral(r) {
     <div class="chips quebra">${chips}</div>
     <p class="nota">${nSel === abertas.length ? 'Todas as etapas feitas. Se alguma não foi feita, toque nela para desmarcar.' : `⚠️ ${abertas.length - nSel} etapa(s) desmarcada(s): vai como não feita.`}</p>
     ${idIA(r) && sel.includes(idIA(r)) && abertas.includes(idIA(r)) ? camposIAVaca(r, corrigindo) : ''}
+    ${idECG(r) && sel.includes(idECG(r)) && abertas.includes(idECG(r)) ? camposECGVaca(r, a, corrigindo) : ''}
     ${r.pesar ? `<label class="campo"><span>Peso (kg)</span><input id="c-kg" inputmode="decimal" autocomplete="off" enterkeyhint="done" value="${esc(r.kgTxt || '')}" placeholder="kg"></label>` : ''}
     <label class="campo"><span>Observação</span><input id="c-obs" autocomplete="off" enterkeyhint="done" value="${esc(r.obsTxt || '')}" placeholder="opcional (ex.: perdeu o implante)"></label>
     <button class="btn" data-acao="c-add">${I.ok}${corrigindo ? 'Pronto · guardar a correção' : 'Pronto · próximo'}</button></div>`;
@@ -242,7 +290,30 @@ MONTAR.curral = function (r) {
   const linhas = [`${titulo} · ${faz(r.f).codigo} · ${dt(r.data)}`];
   for (const m of mjs) {
     const c = itens.filter((x) => x.m.includes(m.id)).length;
-    linhas.push(`${nomeEtapaC(m)}: ${c} ${c === 1 ? 'animal' : 'animais'}`);
+    // eCG: o total aqui; embaixo, quantos de cada produto
+    linhas.push(`${m.etapa === 'eCG' ? 'eCG no total' : nomeEtapaC(m)}: ${c} ${c === 1 ? 'animal' : 'animais'}`);
+  }
+  // eCG (2.22): quantos de cada produto, com a dose; lista de quem tomou o que não é o do manejo; dose mudada à mão
+  const idE = idECG(r);
+  if (idE) {
+    const mE = S.idx.manejos.get(idE) || {};
+    const doManejo = String(mE.prod || 'eCG').toUpperCase();
+    const porP = new Map();
+    for (const x of itens.filter((y) => y.m.includes(idE))) {
+      const k = x.ecg ? x.ecg.p : doManejo;
+      const g = porP.get(k) || { n: 0, doses: new Map(), nums: [] };
+      g.n++; g.nums.push(num(x.a));
+      const d = x.ecg ? x.ecg.d : 'dose do manejo';
+      g.doses.set(d, (g.doses.get(d) || 0) + 1);
+      porP.set(k, g);
+    }
+    const ani = (n) => `${n} ${n === 1 ? 'animal' : 'animais'}`;
+    for (const [k, g] of [...porP].sort((x, y) => (x[0] === doManejo ? -1 : y[0] === doManejo ? 1 : x[0].localeCompare(y[0])))) {
+      linhas.push(`eCG ${k}: ${ani(g.n)} (${g.doses.size === 1 ? [...g.doses.keys()][0] : [...g.doses].map(([d, n]) => `${d}: ${n}`).join(' · ')})`);
+      if (k !== doManejo) linhas.push(`${k}: ${g.nums.join(', ')}`);
+    }
+    const mao = itens.filter((x) => x.ecg && x.m.includes(idE) && x.ecg.d !== `${doseECG(r, S.idx.porId.get(x.a), x.ecg.p)} ml`);
+    if (mao.length) linhas.push(`⚠️ Dose mudada à mão: ${mao.map((x) => `${num(x.a)} (${x.ecg.p} ${x.ecg.d})`).join(', ')}`);
   }
   const comIA = itens.filter((x) => x.ia && x.m.includes(idIA(r)));
   if (comIA.length) {
@@ -282,7 +353,7 @@ MONTAR.curral = function (r) {
   if (r.prev && Math.abs(diasEntre(r.prev, r.data)) > 2) linhas.push(`⚠️ Previsto para ${dtc(r.prev)}, lançado em ${dtc(r.data)}.`);
   return {
     dados: { data: r.data, manejos: r.on, itens: itens.map((x) => ({ a: x.a, m: x.m, n: x.n, ...(x.kg ? { kg: x.kg } : {}), ...(x.obs ? { obs: x.obs } : {}),
-      ...(x.ia && x.m.includes(idIA(r)) ? { ia: x.ia } : {}) })) },
+      ...(x.ia && x.m.includes(idIA(r)) ? { ia: x.ia } : {}), ...(x.ecg && x.m.includes(idECG(r)) ? { ecg: x.ecg } : {}) })) },
     resumo: `Curral ${dtc(r.data)}: ${titulo} · ${itens.length} ${itens.length === 1 ? 'animal' : 'animais'}`,
     linhas,
     total: `${itens.length} ${itens.length === 1 ? 'animal passou' : 'animais passaram'}${faltam.length ? ` · ${faltam.length} não passaram` : ''}`,
@@ -317,9 +388,19 @@ function curralPorNaLista(r) {
     ia = { sem, ...((r.insS || '').trim() ? { ins: r.insS.trim() } : {}), ...(par ? { par } : {}), cio: r.cioA,
       gnrh: typeof r.gnrhA === 'boolean' ? r.gnrhA : !r.cioA };
   }
-  const novo = { a: a.id, m, n, ...(pkg ? { kg: pkg, aviso: avisoPeso(a, pkg, r.data) } : {}), ...((r.obsTxt || '').trim() ? { obs: r.obsTxt.trim() } : {}), ...(ia ? { ia } : {}) };
+  let ecg = null;
+  if (idECG(r) && m.includes(idECG(r))) {
+    const p = corrigindo && r.ecgA ? r.ecgA : ecgSessao(r);
+    const txt = r.ecgDose != null ? r.ecgDose : doseECG(r, a, p);
+    const dz = lerNum(txt);
+    if (!p) { avisar('Falta escolher o eCG.'); return false; }
+    if (dz === null || dz <= 0 || dz > 10) { avisar(`Dose do ${p} fora do normal (${String(txt).trim() || 'vazia'}). Confere.`); return false; }
+    ecg = { p, d: mlBR(dz) };
+  }
+  const novo = { a: a.id, m, n, ...(pkg ? { kg: pkg, aviso: avisoPeso(a, pkg, r.data) } : {}), ...((r.obsTxt || '').trim() ? { obs: r.obsTxt.trim() } : {}), ...(ia ? { ia } : {}), ...(ecg ? { ecg } : {}) };
   r.itens = corrigindo ? r.itens.map((x) => (x.a === a.id ? novo : x)) : [...(r.itens || []), novo];
   r.num = ''; r.kgTxt = ''; r.obsTxt = ''; r.sel = null; r.editando = null; delete r.semA; delete r.parA; r.cioA = null; r.gnrhA = null;
+  r.ecgDose = null; delete r.ecgA;
   return true;
 }
 
@@ -334,6 +415,7 @@ document.addEventListener('click', (ev) => {
       Object.assign(r, { g: g.k, f: g.f, prot: g.prot, lote: g.lote, prev: g.prev, mjs: g.mjs.map((m) => m.id), on: g.mjs.map((m) => m.id),
         itens: [], num: '', sel: null, kgTxt: '', obsTxt: '', verFaltam: false, avisoNovas: [] });
       if (g.mjs.some((m) => m.etapa === 'inseminacao')) { r.semS = semPadrao(); r.insS = insPadrao(); r.parS = parPadrao(); r.cioA = null; r.gnrhA = null; }
+      r.ecgS = null; r.ecgDose = null; delete r.ecgA;   // eCG: começa pelo produto do manejo (FOLI-REC)
       if (Math.abs(diasEntre(g.prev, hojeISO())) <= 2 && g.prev <= hojeISO()) r.data = g.prev;
       window.scrollTo(0, 0);
     });
@@ -364,6 +446,9 @@ document.addEventListener('click', (ev) => {
     r.sel = { a: a.id, m: sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id] };
   });
   if (acao === 'c-ins-op') return mexer((r) => { r.insS = v; });
+  // eCG: em cima vale para os próximos; no cartão também (na correção, só para o animal); trocar o produto volta a dose do cadastro
+  if (acao === 'c-ecg-s') return mexer((r) => { r.ecgS = v; if (r.editando == null) r.ecgDose = null; });
+  if (acao === 'c-ecg-op') return mexer((r) => { if (r.editando != null) r.ecgA = v; else r.ecgS = v; r.ecgDose = null; });
   // cio: o GnRH vem marcado pela regra (sem cio → GnRH sim; com cio → não); GnRH: troca à mão
   if (acao === 'c-cio') return mexer((r) => { r.cioA = v === 'sim'; r.gnrhA = !r.cioA; });
   if (acao === 'c-gnrh') return mexer((r) => { r.gnrhA = v === 'sim'; });
@@ -389,7 +474,7 @@ document.addEventListener('click', (ev) => {
     $('.fundo')?.remove();
     return mexer((r) => {
       r.itens = (r.itens || []).filter((x) => x.a !== Number(v));
-      if (r.editando === Number(v)) { r.editando = null; r.num = ''; r.sel = null; r.kgTxt = ''; r.obsTxt = ''; delete r.semA; delete r.parA; r.cioA = null; r.gnrhA = null; }
+      if (r.editando === Number(v)) { r.editando = null; r.num = ''; r.sel = null; r.kgTxt = ''; r.obsTxt = ''; delete r.semA; delete r.parA; r.cioA = null; r.gnrhA = null; r.ecgDose = null; delete r.ecgA; }
     });
   }
   if (acao === 'c-corrigir-sim') {
@@ -405,6 +490,7 @@ document.addEventListener('click', (ev) => {
       r.parA = x.ia && x.ia.par ? x.ia.par : '';
       r.cioA = x.ia && typeof x.ia.cio === 'boolean' ? x.ia.cio : null;
       r.gnrhA = x.ia && typeof x.ia.gnrh === 'boolean' ? x.ia.gnrh : null;
+      if (x.ecg) { r.ecgA = x.ecg.p; r.ecgDose = x.ecg.d.replace(/\s*ml$/i, ''); } else { delete r.ecgA; r.ecgDose = null; }
       if (x.kg) r.pesar = true;
     });
     setTimeout(() => { $('#c-num')?.scrollIntoView({ block: 'center' }); }, 30);
@@ -417,8 +503,9 @@ document.addEventListener('input', (ev) => {
   mexer((r) => {
     if (el.id === 'c-num') {
       r.num = el.value; r.sel = null; delete r.semA;
-      if (r.editando == null) { r.cioA = null; r.gnrhA = null; }
+      if (r.editando == null) { r.cioA = null; r.gnrhA = null; r.ecgDose = null; }
     }
+    if (el.id === 'c-ecg-dose') r.ecgDose = el.value;
     if (el.id === 'c-par-s') r.parS = el.value;
     // partida no cartão: vale para as próximas (na correção, só para esta vaca)
     if (el.id === 'c-par') { if (r.editando != null) r.parA = el.value; else r.parS = el.value; }
