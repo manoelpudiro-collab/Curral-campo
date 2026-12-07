@@ -4,7 +4,7 @@
 'use strict';
 
 const API = 'https://cstwrcymyfqyrjekhcie.supabase.co/functions/v1/app-campo';
-const VERSAO_APP = '2.22 · 02/12/2026';
+const VERSAO_APP = '2.23 · 07/12/2026';
 const CH = { chave: 'cd.chave', copia: 'cd.copia', usuario: 'cd.usuario', quando: 'cd.atualizado', recentes: 'cd.recentes', fazenda: 'cd.fazenda' };
 const ATUALIZAR_APOS_MIN = 10;
 
@@ -328,7 +328,8 @@ function resultados() {
     const porFaz = S.dados.fazendas.map((f) => `${f.codigo} ${S.dados.animais.filter((a) => a.st === 'ativo' && a.f === f.id).length}`).join(' · ');
     return `<p class="nota"><b>${ativos.length} cabeças</b> ${S.fazenda === 'todas' ? `no rebanho (${esc(porFaz)})` : `na ${esc(S.fazenda)}`}. Digite o número do brinco.</p>
       ${recentes.length ? `<h2 class="h2">Vistos por último</h2><div class="lista">${recentes.map((a) => itemAnimal(a)).join('')}</div>` : ''}
-      <h2 class="h2">${I.listas}Listas</h2><div class="grade">${cartoesListas()}</div>`;
+      <h2 class="h2">${I.listas}Listas</h2><div class="grade">${cartoesListas()}</div>
+      ${dono() ? BOTAO_BEZERROS : ''}`;
   }
   const r = buscar(S.q);
   if (!r.length) return `<p class="vazio">Nenhum animal com “${esc(S.q)}”${S.fazenda !== 'todas' ? ` na ${esc(S.fazenda)}` : ''}.</p>`;
@@ -764,6 +765,7 @@ function chipsFiltros(base) {
       ${ops.map(([v, n]) => `<button class="chip" data-acao="filtro" data-tipo="${k}" data-valor="${esc(v)}" aria-pressed="${S.filtro[k] === v}">${esc(F.nome(v))} <small>${n}</small></button>`).join('')}</div>`;
   }).join('');
 }
+const BOTAO_BEZERROS = `<button class="btn sec" data-ir="#bezerros">${I.bezerro}Bezerros mês a mês (machos e fêmeas)</button>`;
 function telaLista(id) {
   const L = LISTAS[id];
   if (!L) return telaListas();
@@ -772,7 +774,7 @@ function telaLista(id) {
   const r = base.filter((a) => passaFiltros(a));
   const filtrando = Object.values(S.filtro).some(Boolean);
   return `<section class="pagina"><button class="voltar" data-ir="#listas">${I.voltar}Listas</button>
-    <h1 class="h1">${esc(L.t)}</h1>${chipsFazenda()}${chipsFiltros(base)}
+    <h1 class="h1">${esc(L.t)}</h1>${chipsFazenda()}${id === 'bezerros' && dono() ? BOTAO_BEZERROS : ''}${chipsFiltros(base)}
     ${r.length ? `<p class="nota">${filtrando ? `${r.length} de ${base.length} animais` : r.length === 1 ? '1 animal' : `${r.length} animais`}${filtrando ? ' · <button class="link" data-acao="limpar-filtros">limpar filtros</button>' : ''}</p>
       <div class="lista">${r.map((a) => itemAnimal(a, L.x ? L.x(a) : resumo(a))).join('')}</div>`
       : `<p class="vazio">Nenhum animal nesta lista${filtrando ? ' com esses filtros' : ''}.</p>${filtrando ? '<button class="btn sec" data-acao="limpar-filtros">Limpar filtros</button>' : ''}`}</section>`;
@@ -854,11 +856,11 @@ function desenhar(mensagem) {
     return;
   }
   const r = rota();
-  if (!dono() && ['painel', 'lancar', 'relatorio', 'notas'].includes(r.nome)) r.arg = null, r.nome = 'inicio';
-  const telas = { inicio: telaInicioVaqueiro, pastos: telaPastosVaqueiro, painel: () => telaPainel(r.arg), mapa: () => telaMapa(r.arg), buscar: telaBuscar, listas: telaListas, lista: () => telaLista(r.arg), agenda: telaAgenda, animal: () => telaAnimal(r.arg), mais: telaMais, lancar: () => telaLancar(r.arg), relatorio: telaRelatorio, notas: telaNotas };
+  if (!dono() && ['painel', 'lancar', 'relatorio', 'notas', 'bezerros'].includes(r.nome)) r.arg = null, r.nome = 'inicio';
+  const telas = { inicio: telaInicioVaqueiro, pastos: telaPastosVaqueiro, painel: () => telaPainel(r.arg), mapa: () => telaMapa(r.arg), buscar: telaBuscar, listas: telaListas, lista: () => telaLista(r.arg), agenda: telaAgenda, animal: () => telaAnimal(r.arg), mais: telaMais, lancar: () => telaLancar(r.arg), relatorio: telaRelatorio, notas: telaNotas, bezerros: telaBezerros };
   let abaGuardada = null;
   try { abaGuardada = sessionStorage.getItem('cd.aba'); } catch { /* nada */ }
-  const aba = r.nome === 'notas' ? 'mais' : r.nome === 'animal' || r.nome === 'relatorio' ? (abaGuardada || (r.nome === 'animal' ? 'buscar' : 'mais')) : r.nome === 'lista' || r.nome === 'listas' ? 'buscar' : r.nome === 'mapa' || r.nome === 'inicio' || r.nome === 'pastos' ? 'painel' : telas[r.nome] ? r.nome : 'painel';
+  const aba = r.nome === 'notas' ? 'mais' : r.nome === 'animal' || r.nome === 'relatorio' ? (abaGuardada || (r.nome === 'animal' ? 'buscar' : 'mais')) : r.nome === 'lista' || r.nome === 'listas' || r.nome === 'bezerros' ? 'buscar' : r.nome === 'mapa' || r.nome === 'inicio' || r.nome === 'pastos' ? 'painel' : telas[r.nome] ? r.nome : 'painel';
   if (r.nome !== 'animal' && r.nome !== 'relatorio') { try { sessionStorage.setItem('cd.aba', aba); } catch { /* nada */ } }
   app.innerHTML = topo() + (telas[r.nome] || telas.painel)() + abas(aba);
   pintarCartoes(app); pintarBarras(app);

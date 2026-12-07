@@ -515,3 +515,22 @@ button { font: inherit; color: inherit; }
 .dica.nf-ok { background: color-mix(in srgb, var(--bom) 14%, var(--cartao)); border-color: color-mix(in srgb, var(--bom) 45%, var(--linha)); }
 .dica.nf-ok b { color: var(--bom); }
 .nf-meses { margin: 6px 0 10px; }
+
+/* bezerros mês a mês (app 2.23) */
+.bz-resumo { gap: 4px; }
+.bz-n { margin: 0; font-size: 18px; } .bz-n b { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; margin-right: 4px; }
+.bz-mf { margin: 0; font-size: 16px; font-weight: 600; }
+.bz-m { color: var(--c1); } .bz-f { color: var(--c5); }
+.bz-tab { display: grid; }
+.bz-cab, .bz-l { display: grid; column-gap: 8px; align-items: baseline; }
+.bz-c2 .bz-cab, .bz-c2 .bz-l { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.bz-c4 .bz-cab, .bz-c4 .bz-l { grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)); }
+.bz-cab { padding: 4px 0 6px; font-size: 12.5px; font-weight: 700; color: var(--apagado); text-transform: uppercase; letter-spacing: .04em; }
+.bz-cab span:not(:first-child), .bz-v { text-align: right; }
+.bz-l { padding: 8px 0; border-top: 1px solid var(--linha); row-gap: 2px; }
+.bz-mes { display: flex; flex-direction: column; font-size: 15px; }
+.bz-mes small { font-size: 12px; color: var(--apagado); }
+.bz-v { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bz-v.t { font-weight: 800; }
+.bz-d { grid-column: 1 / -1; font-size: 12.5px; color: var(--apagado); }
+.bz-l.soma { border-top: 2px solid var(--texto); }

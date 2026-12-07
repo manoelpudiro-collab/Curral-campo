@@ -186,7 +186,7 @@ function anel(rotulo, v, chave, neutro) {
 }
 const ATALHOS = [['rebanho', 'Rebanho', '#painel/rebanho'], ['repro', 'Reprodução', '#painel/reproducao'], ['peso', 'Desempenho', '#painel/desempenho'],
   ['pasto', 'Mapa e pastos', '#painel/campo'], ['saude', 'Sanidade e estoque', '#painel/sanidade'], ['agenda', 'Agenda', '#agenda'], ['listas', 'Listas', '#listas'],
-  ['dinheiro', 'Finanças', '#painel/financeiro'], ['busca', 'Buscar animal', '#buscar'], ['hist', 'Lançamentos', '#painel/geral-lanc'],
+  ['dinheiro', 'Finanças', '#painel/financeiro'], ['busca', 'Buscar animal', '#buscar'], ['hist', 'Lançamentos', '#painel/geral-lanc'], ['bezerro', 'Bezerros por mês', '#bezerros'],
   ['pdf', 'Relatórios em PDF', '#relatorio']];
 function telaInicio() {
   const r = P1('resumo');
@@ -300,7 +300,7 @@ function secRebanho() {
   })), 'Nenhuma morte nos últimos 12 meses.');
   return `<div class="kpis">${kpis.join('')}</div>
     ${bloco('Rebanho por categoria', 'animais ativos', `${porFaz}${legenda(cats.map((c) => ({ rot: NOME_CAT[c] || c, c: corP('categ', c) })))}`)}
-    ${bloco('Nascimentos por mês', 'últimos 12 meses, as duas fazendas', `${legenda([{ rot: 'Machos', c: corP('sexo', 'machos') }, { rot: 'Fêmeas', c: corP('sexo', 'femeas') }])}${nasc}<p class="nota">Os partos informados só pelo mês entram no dia 15.</p>`)}
+    ${bloco('Nascimentos por mês', 'últimos 12 meses, as duas fazendas', `${legenda([{ rot: 'Machos', c: corP('sexo', 'machos') }, { rot: 'Fêmeas', c: corP('sexo', 'femeas') }])}${nasc}<p class="nota">Os partos informados só pelo mês entram no dia 15.</p>${dono() ? '<button class="link" data-ir="#bezerros">Ver bezerros mês a mês, por fazenda e sexo</button>' : ''}`)}
     ${bloco('Lotes', 'peso da última pesagem de cada animal', lotes)}
     ${bloco('Mortes', 'últimos 12 meses', mortes)}`;
 }
