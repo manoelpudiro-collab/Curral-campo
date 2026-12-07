@@ -534,3 +534,9 @@ button { font: inherit; color: inherit; }
 .bz-v.t { font-weight: 800; }
 .bz-d { grid-column: 1 / -1; font-size: 12.5px; color: var(--apagado); }
 .bz-l.soma { border-top: 2px solid var(--texto); }
+
+/* Modo Curral (app 2.24): manejo de hoje primeiro; grupo que ficou de outro dia com borda de aviso */
+.curral-h { margin: 14px 0 6px; font-size: 15px; }
+.opcao.opcao-atrasada { border-color: color-mix(in srgb, var(--atencao) 60%, var(--linha)); }
+.curral-outro-dia { display: grid; gap: 8px; padding: 10px 12px; border: 1.5px solid color-mix(in srgb, var(--atencao) 60%, var(--linha)); border-radius: 12px; }
+.curral-outro-dia p { margin: 0; }

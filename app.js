@@ -4,7 +4,7 @@
 'use strict';
 
 const API = 'https://cstwrcymyfqyrjekhcie.supabase.co/functions/v1/app-campo';
-const VERSAO_APP = '2.23 · 07/12/2026';
+const VERSAO_APP = '2.24 · 07/12/2026';
 const CH = { chave: 'cd.chave', copia: 'cd.copia', usuario: 'cd.usuario', quando: 'cd.atualizado', recentes: 'cd.recentes', fazenda: 'cd.fazenda' };
 const ATUALIZAR_APOS_MIN = 10;
 
@@ -717,7 +717,17 @@ function avisos() {
   if (r && Number(r.pendencias) > 0) l.push({ t: `${r.pendencias} recado(s) do bot esperando conferência`, s: 'Peça ao Claude: “confere as pendências do bot”.' });
   if (S.dados) {
     const h = hojeISO(), am = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+    const prontos = new Set();   // protocolo pronto sem animal (2ª IATF): um aviso só, não um por etapa
     for (const m of S.dados.manejos.filter((x) => x.st === 'previsto' && (x.prev === h || x.prev === am))) {
+      if (m.prot && typeof protVazio === 'function' && protVazio(m.prot)) {
+        if (prontos.has(m.prot)) continue;
+        prontos.add(m.prot);
+        const p = S.idx.prot.get(m.prot);
+        const dd = diaProt(p, m.prev);
+        l.push({ t: `${dd !== null ? `${rotuloDia(dd)} · ` : ''}${p ? p.nome : 'Protocolo'}`, s: `${faz(m.f).codigo} · ${dtc(m.prev)} (${relativo(m.prev)}) · pronto, ainda sem animais: faça o D0 (Manejo › D0 da IATF)`,
+          ...(S.usuario && S.usuario.papel === 'dono' ? { ir: '#lancar/d0' } : {}) });
+        continue;
+      }
       l.push({ t: `${NOME_ETAPA[m.etapa] || m.etapa}${m.prod && m.prod !== 'IATF' ? ` · ${m.prod}` : ''}`, s: `${faz(m.f).codigo} · ${dtc(m.prev)} (${relativo(m.prev)})` });
     }
   }
@@ -794,7 +804,8 @@ function telaAgenda() {
       const n = contar(m);
       const dd = diaProt(p, d);
       return `<div class="agenda-i"><b>${esc(NOME_ETAPA[m.etapa] || m.etapa)}${m.prod && m.prod !== 'IATF' ? ` · ${esc(m.prod)}` : ''}</b>
-        <span>${esc([faz(m.f).codigo, p ? p.nome : null, l ? `lote ${l.nome}` : null, dd !== null ? rotuloDia(dd) : null, n ? `${n} animais` : null].filter(Boolean).join(' · '))}</span></div>`;
+        <span>${esc([faz(m.f).codigo, p ? p.nome : null, l ? `lote ${l.nome}` : null, dd !== null ? rotuloDia(dd) : null, n ? `${n} animais`
+          : p && typeof protVazio === 'function' && protVazio(p.id) ? 'pronto, ainda sem animais (falta o D0)' : null].filter(Boolean).join(' · '))}</span></div>`;
     }).join('');
     return `<div class="agenda-dia"><p class="agenda-t">${esc(dt(d))} · ${esc(relativo(d))}</p>${itens}</div>`;
   }).join('');

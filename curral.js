@@ -52,10 +52,29 @@ function gruposCurral() {
     const ids = new Set(g.mjs.map((m) => m.id));
     const todos = new Set(), pend = new Set();
     for (const r of S.dados.aplicacoes) if (ids.has(r[0])) { todos.add(r[1]); if (r[2] === 'previsto') pend.add(r[1]); }
-    g.n = todos.size; g.pend = pend.size;
+    g.n = todos.size; g.pend = pend.size; g.pendIds = [...pend];
     g.dist = Math.abs(diasEntre(h, g.prev));
   }
   return lista.sort((a, b) => a.dist - b.dist || a.prev.localeCompare(b.prev));
+}
+// protocolo pronto e ainda sem nenhum animal (ex.: a 2ª IATF preparada em 05/12, protocolos 10–12): o D0 é que põe as vacas
+function protVazio(id) {
+  if (!id || !S.dados) return false;
+  const ms = new Set(S.dados.manejos.filter((m) => m.prot === id).map((m) => m.id));
+  return !S.dados.aplicacoes.some((r) => ms.has(r[0]));
+}
+const numerosDe = (ids) => ids.map((id) => S.idx.porId.get(id)).filter(Boolean).map((a) => a.n)
+  .sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true }));
+// as etapas seguintes de um protocolo pronto, em texto (ex.: "D8 12/01 · IATF 14/01")
+function proximasDoProt(p) {
+  const dias = new Map();
+  for (const m of S.dados.manejos) {
+    if (m.prot !== p.id || !m.prev || m.st === 'cancelado' || m.etapa === 'dg' || m.prev <= p.d0) continue;
+    if (!dias.has(m.prev)) dias.set(m.prev, false);
+    if (m.etapa === 'inseminacao') dias.set(m.prev, true);
+  }
+  return [...dias.entries()].sort((x, y) => x[0].localeCompare(y[0]))
+    .map(([d, ia]) => `${ia ? 'IATF' : `D${diasEntre(p.d0, d)}`} ${dtc(d)}`).join(' · ');
 }
 function tituloGrupo(g) {
   const p = g.prot ? S.idx.prot.get(g.prot) : null;
@@ -189,22 +208,43 @@ function faltamCurral(r) {
 
 FORMS.curral = function (r) {
   if (!r.mjs) {
+    const h = hojeISO();
     const gs = gruposCurral();
-    const perto = gs.filter((g) => g.dist <= 15), longe = gs.filter((g) => g.dist > 15);
-    const item = (g) => `<button class="opcao" data-acao="c-grupo" data-valor="${esc(g.k)}" ${g.pend ? '' : 'disabled'}>
+    // protocolo pronto sem animal não vira grupo de "0 animais": aparece uma vez só, como D0 a fazer
+    const prontos = [...new Set(gs.filter((g) => g.prot && g.n === 0 && protVazio(g.prot)).map((g) => g.prot))]
+      .map((id) => S.idx.prot.get(id)).filter((p) => p && p.d0).sort((x, y) => x.d0.localeCompare(y.d0) || x.id - y.id);
+    const comGado = gs.filter((g) => !(g.prot && prontos.some((p) => p.id === g.prot)));
+    const doDia = comGado.filter((g) => g.prev === h);
+    const outros = comGado.filter((g) => g.prev !== h);
+    const perto = outros.filter((g) => g.dist <= 15), longe = outros.filter((g) => g.dist > 15);
+    const prontosPerto = prontos.filter((p) => Math.abs(diasEntre(h, p.d0)) <= 15), prontosLonge = prontos.filter((p) => !prontosPerto.includes(p));
+    const item = (g) => {
+      const atrasado = g.prev < h && g.pend > 0;
+      const quem = g.pend && g.pend <= 3 ? `: ${numerosDe(g.pendIds).join(', ')}` : '';
+      return `<button class="opcao${atrasado ? ' opcao-atrasada' : ''}" data-acao="c-grupo" data-valor="${esc(g.k)}" ${g.pend ? '' : 'disabled'}>
         <b>${esc(tituloGrupo(g))}</b>
         <small>${esc(faz(g.f).codigo)} · ${esc(dt(g.prev))} (${esc(relativo(g.prev))})</small>
+        ${atrasado ? `<small class="aviso-t">⚠️ Ficou de ${esc(dtc(g.prev))}: não é o manejo de hoje</small>` : ''}
         <small>${esc(g.mjs.map(nomeEtapaC).join(', '))}</small>
-        <small>${g.pend ? `${g.pend} ${g.pend === 1 ? 'animal' : 'animais'} por fazer` : 'nenhum animal no protocolo ainda: use D0 da IATF (acima)'}</small></button>`;
+        <small>${g.pend ? `${g.pend} ${g.pend === 1 ? 'animal' : 'animais'} por fazer${esc(quem)}` : 'nenhum animal no protocolo ainda: use D0 da IATF'}</small></button>`;
+    };
+    const itemPronto = (p, perto) => `<button class="opcao" data-acao="c-d0" data-valor="${p.id}" ${perto ? '' : 'disabled'}>
+        <b>D0 · ${esc(p.nome)}</b>
+        <small>${esc(faz(p.f).codigo)} · D0 ${esc(dt(p.d0))} (${esc(relativo(p.d0))})${proximasDoProt(p) ? ` · ${esc(proximasDoProt(p))}` : ''}</small>
+        <small>${perto ? 'Pronto, ainda sem animais: toque para fazer o D0 (pôr as vacas no protocolo)' : 'Pronto, ainda sem animais: o D0 abre aqui perto do dia'}</small></button>`;
+    const nLonge = longe.length + prontosLonge.length;
     return `${cabForm('curral')}
       <p class="nota">Escolha o manejo. Depois é só digitar o número de cada animal que passar no tronco. Funciona sem internet.</p>
       ${avisoCopiaVelha()}
+      ${doDia.length ? `<h2 class="h2 curral-h">Manejo de hoje · ${esc(dtc(h))}</h2><div class="opcoes">${doDia.map(item).join('')}</div>` : ''}
+      ${prontosPerto.length ? `<h2 class="h2 curral-h">Protocolo pronto, sem animais ainda</h2><div class="opcoes">${prontosPerto.map((p) => itemPronto(p, true)).join('')}</div>` : ''}
       <div class="opcoes"><button class="opcao" data-ir="#lancar/d0"><b>D0 da IATF (pôr no protocolo)</b>
         <small>protocolo novo (ex.: 2ª IATF das vazias) ou mais animais num que já começou: o que tomou, ECC, ultrassom</small></button>
         <button class="opcao" data-ir="#lancar/desmama"><b>Desmama (apartação)</b>
         <small>bezerro por bezerro pelo número da mãe: peso, brinco novo, lote; a vaca passa a solteira</small></button></div>
-      ${perto.length ? `<div class="opcoes">${perto.map(item).join('')}</div>` : '<p class="vazio">Nenhum manejo previsto para estes dias.</p>'}
-      ${longe.length ? `<details class="tempo-mais"><summary>Outros manejos previstos (${longe.length})</summary><div class="opcoes">${longe.map(item).join('')}</div></details>` : ''}`;
+      ${perto.length ? `<h2 class="h2 curral-h">${doDia.length ? 'Outros dias (não são de hoje)' : 'Manejos destes dias'}</h2><div class="opcoes">${perto.map(item).join('')}</div>`
+        : doDia.length || prontosPerto.length ? '' : '<p class="vazio">Nenhum manejo previsto para estes dias.</p>'}
+      ${nLonge ? `<details class="tempo-mais"><summary>Outros manejos previstos (${nLonge})</summary><div class="opcoes">${longe.map(item).join('')}${prontosLonge.map((p) => itemPronto(p, false)).join('')}</div></details>` : ''}`;
   }
   const novas = juntarEtapasNovas(r);
   const mjs = r.mjs.map((id) => S.idx.manejos.get(id)).filter(Boolean);
@@ -213,12 +253,18 @@ FORMS.curral = function (r) {
   const faltam = faltamCurral(r);
   const g = { prot: r.prot, lote: r.lote, prev: r.prev, f: r.f };
   const longe = r.prev && Math.abs(diasEntre(r.prev, r.data)) > 2;
+  // grupo de outro dia (ex.: o D8 que ficou aberto por uma vaca só) aberto no dia de outro manejo da fazenda
+  const h = hojeISO();
+  const deHoje = r.prev && r.prev !== h ? gruposCurral().filter((x) => x.prev === h && x.f === r.f && x.pend > 0 && x.k !== r.g) : [];
+  const hojeG = deHoje.find((x) => x.prot && x.prot === r.prot) || deHoje[0] || null;
   const nomes = new Map(mjs.map((m) => [m.id, nomeEtapaC(m)]));
   return `${cabForm('curral')}
     <div class="bloco curral-cab"><div><p class="curral-t">${esc(tituloGrupo(g))}</p>
       <p class="curral-s">${esc(faz(r.f).codigo)} · previsto para ${esc(dt(r.prev))}</p></div>
       <button class="link" data-acao="c-trocar">trocar</button></div>
     ${avisoCopiaVelha()}
+    ${hojeG ? `<div class="achado aviso-t curral-outro-dia"><p>⚠️ Este grupo é de ${esc(dtc(r.prev))} (${esc(relativo(r.prev))}), não é o manejo de hoje. Hoje: <b>${esc(tituloGrupo(hojeG))}</b> (${esc(hojeG.mjs.map(nomeEtapaC).join(', '))}).</p>
+      ${itens.length ? '<p>Para ir para o de hoje, toque em “trocar”.</p>' : `<button class="btn sec" data-acao="c-grupo" data-valor="${esc(hojeG.k)}">Abrir o manejo de hoje</button>`}</div>` : ''}
     ${novas.length ? `<p class="achado aviso-t">⚠️ Chegou etapa nova para este manejo: ${esc(novas.map((id) => nomeEtapaC(S.idx.manejos.get(id))).join(', '))}. Como já tem animal na lista, ela não entra nesta sessão: continua prevista (lance numa sessão depois desta).</p>` : ''}
     ${campoData(r)}
     ${longe ? `<p class="achado aviso-t">⚠️ Previsto para ${esc(dtc(r.prev))}; você está lançando em ${esc(dtc(r.data))}. Confere a data.</p>` : ''}
@@ -331,7 +377,7 @@ MONTAR.curral = function (r) {
     if (cioS || cioN) linhas.push(`Deu cio: ${cioS} sim · ${cioN} não`);
     const gn = comIA.filter((x) => x.ia.gnrh === true).length;
     const foraRegra = comIA.filter((x) => typeof x.ia.cio === 'boolean' && x.ia.gnrh === x.ia.cio);
-    linhas.push(`GnRH: ${vc(gn)}`);
+    linhas.push(`GnRH: ${vc(gn)}${gn ? " (o custo entra sozinho)" : ""}`);
     if (foraRegra.length) linhas.push(`⚠️ GnRH trocado à mão: ${foraRegra.map((x) => `${num(x.a)} (${x.ia.cio ? 'deu cio e tomou GnRH' : 'sem cio e sem GnRH'})`).join(', ')}`);
     linhas.push(`Inseminador: ${[...porIns].map(([k, n]) => (porIns.size > 1 ? `${k} (${n})` : k)).join(', ')}`);
     if (porIns.has('não informado')) linhas.push('⚠️ Inseminador não informado: o resultado por inseminador fica sem essas.');
@@ -419,6 +465,18 @@ document.addEventListener('click', (ev) => {
       if (Math.abs(diasEntre(g.prev, hojeISO())) <= 2 && g.prev <= hojeISO()) r.data = g.prev;
       window.scrollTo(0, 0);
     });
+  }
+  if (acao === 'c-d0') {
+    const p = S.idx.prot.get(Number(v));
+    if (!p) return;
+    const z = rasc('d0');
+    if (!(z.ok && (z.itens || []).length)) {   // D0 começado com animal na lista fica como está
+      Object.assign(z, { ok: false, f: p.f, data: hojeISO(), itens: [], num: '' });
+      escolherProtD0(z, p.id);
+      guardarRasc('d0', z);
+    }
+    location.hash = '#lancar/d0';
+    return;
   }
   if (acao === 'c-trocar') {
     const r = rasc('curral');

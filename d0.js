@@ -25,10 +25,21 @@ function modelosD0(f) {
   return S.dados.protocolos.filter((p) => p.d0).map((p) => ({ p, et: etapasDatadas(p) })).filter((x) => temD0eDepois(x.et))
     .sort((x, y) => (y.p.f === f) - (x.p.f === f) || y.p.d0.localeCompare(x.p.d0) || y.p.id - x.p.id);
 }
-// protocolos da fazenda que ainda aceitam animal: D0 já chegou e a etapa seguinte (D8) ainda não
+// protocolos da fazenda que ainda aceitam animal: D0 já chegou e a etapa seguinte (D8) ainda não.
+// Protocolo pronto sem nenhum animal (a 2ª IATF preparada em 05/12) aceita D0 até 15 dias antes ou depois do marcado:
+// o D0 vai para a data do lançamento e as etapas andam junto (migração 043).
+const D0_PRONTO_DIAS = 15;
+const prontoMuda = (p, data) => protVazio(p.id) && Math.abs(diasEntre(p.d0, data)) <= D0_PRONTO_DIAS;
 function abertosD0(f, data) {
-  return S.dados.protocolos.filter((p) => p.f === f && p.d0 && data >= p.d0).map((p) => ({ p, et: etapasDatadas(p) }))
-    .filter((x) => temD0eDepois(x.et) && x.et.filter((e) => e.dia > 0).every((e) => e.m.prev > data));
+  return S.dados.protocolos.filter((p) => p.f === f && p.d0 && (data >= p.d0 || prontoMuda(p, data))).map((p) => ({ p, et: etapasDatadas(p) }))
+    .filter((x) => temD0eDepois(x.et) && (prontoMuda(x.p, data) || x.et.filter((e) => e.dia > 0).every((e) => e.m.prev > data)));
+}
+// escolher um protocolo que já existe (toque no D0 ou no Modo Curral): o lote vem das etapas do D0, se for um só
+function escolherProtD0(r, id) {
+  r.modo = 'aberto'; r.prot = id;
+  const s = sessaoD0(r);
+  const ls = s ? [...new Set(s.zero.map((e) => e.m.lote).filter(Boolean))] : [];
+  r.lote = ls.length === 1 && S.idx.lotes.get(ls[0]) ? ls[0] : 'nenhum';
 }
 function nomeSugerido(p, data) {
   if (/^IATF\b/i.test(p.nome)) return `2ª ${p.nome}`;
@@ -40,9 +51,12 @@ function sessaoD0(r) {
     const p = S.idx.prot.get(r.prot);
     if (!p) return null;
     const et = etapasDatadas(p);
-    return { novo: false, p, nome: p.nome, d0: p.d0,
-      zero: et.filter((e) => e.dia === 0).map((e) => ({ id: e.m.id, m: e.m, dia: 0, prev: e.m.prev })),
-      depois: et.filter((e) => e.dia > 0).map((e) => ({ id: e.m.id, m: e.m, dia: e.dia, prev: e.m.prev })) };
+    // protocolo pronto sem animal: pronto = sem ninguém; mudou = D0 noutro dia (as etapas andam junto)
+    const pronto = protVazio(p.id);
+    const muda = pronto && r.data && r.data !== p.d0 && prontoMuda(p, r.data) ? diasEntre(p.d0, r.data) : 0;
+    const linha = (e) => ({ id: e.m.id, m: e.m, dia: e.dia, prev: muda ? somarDias(e.m.prev, muda) : e.m.prev });
+    return { novo: false, pronto, p, nome: p.nome, d0: muda ? r.data : p.d0, mudou: muda ? { de: p.d0, para: r.data } : null,
+      zero: et.filter((e) => e.dia === 0).map(linha), depois: et.filter((e) => e.dia > 0).map(linha) };
   }
   if (r.modo === 'novo') {
     const p = S.idx.prot.get(r.modelo);
@@ -136,16 +150,17 @@ FORMS.d0 = function (r) {
   if (!s) return `${cabForm('d0')}<p class="achado nao">O protocolo desta sessão não está mais na cópia do celular.</p>
     <button class="btn sec" data-acao="z-trocar">Escolher de novo</button>`;
   const itens = r.itens || [];
-  const faltam = s.novo ? vaziasDoDG(r) : [];
+  const faltam = s.novo || s.pronto ? vaziasDoDG(r) : [];
   const nomes = new Map(s.zero.map((e) => [e.id, nomeEtapaC(e.m)]));
   return `${cabForm('d0')}
     <div class="bloco curral-cab"><div><p class="curral-t">D0 · ${esc(s.nome)}</p>
-      <p class="curral-s">${esc(faz(r.f).codigo)} · ${s.novo ? 'protocolo novo · ' : ''}D0 ${esc(dtc(s.d0))}${s.novo ? '' : ` · lançando em ${esc(dtc(r.data))}`} · ${esc(proxTxt(s))}</p>
+      <p class="curral-s">${esc(faz(r.f).codigo)} · ${s.novo ? 'protocolo novo · ' : s.pronto ? 'protocolo pronto · ' : ''}D0 ${esc(dtc(s.d0))}${s.novo || s.d0 === r.data ? '' : ` · lançando em ${esc(dtc(r.data))}`} · ${esc(proxTxt(s))}</p>
+      ${s.mudou ? `<p class="curral-s aviso-t">O D0 estava para ${esc(dtc(s.mudou.de))}: as etapas andam junto.</p>` : ''}
       <p class="curral-s">${esc(nomeLoteD0(r))}</p></div>
       <button class="link" data-acao="z-trocar">trocar</button></div>
     ${avisoCopiaVelha()}
     <div class="curral-conta"><span><b>${itens.length}</b> ${itens.length === 1 ? 'passou' : 'passaram'}</span>
-      ${s.novo ? `<span>vazias do DG faltando <b>${faltam.length}</b>${faltam.length ? ` <button class="link" data-acao="z-faltam">${r.verFaltam ? 'esconder' : 'ver'}</button>` : ''}</span>` : ''}</div>
+      ${s.novo || s.pronto ? `<span>vazias do DG faltando <b>${faltam.length}</b>${faltam.length ? ` <button class="link" data-acao="z-faltam">${r.verFaltam ? 'esconder' : 'ver'}</button>` : ''}</span>` : ''}</div>
     ${r.verFaltam && faltam.length ? `<p class="nota">${esc(faltam.map((a) => a.n).join(', '))}</p>` : ''}
     <label class="campo"><span>Número do animal</span><input id="z-num" class="num-grande" inputmode="numeric" autocomplete="off" autocapitalize="characters"
       spellcheck="false" enterkeyhint="next" value="${esc(r.num || '')}" placeholder="brinco"></label>
@@ -171,10 +186,13 @@ function comecoD0(r) {
     const lts = lotesDaFaz(r.f);
     corpo += `<div class="campo"><span>Protocolo</span><div class="opcoes">
       ${ab.map((x) => {
-        const s = sessaoD0({ modo: 'aberto', prot: x.p.id });
+        const s = sessaoD0({ modo: 'aberto', prot: x.p.id, data: r.data });
         const n = new Set(S.dados.aplicacoes.filter((y) => s.zero.some((e) => e.id === y[0])).map((y) => y[1])).size;
         return `<button class="opcao" data-acao="z-prot" data-valor="${x.p.id}" aria-pressed="${r.modo === 'aberto' && r.prot === x.p.id}">
-          <b>Pôr mais animais: ${esc(x.p.nome)}</b><small>D0 ${esc(dtc(x.p.d0))} · ${esc(proxTxt(s))} · ${n} ${n === 1 ? 'animal' : 'animais'}</small></button>`; }).join('')}
+          ${s.pronto ? `<b>Começar: ${esc(x.p.nome)}</b><small>protocolo pronto, ainda sem animais · D0 ${esc(dtc(s.d0))}${s.mudou ? ` (estava para ${esc(dtc(s.mudou.de))})` : ''} · ${esc(proxTxt(s))}</small>`
+            : `<b>Pôr mais animais: ${esc(x.p.nome)}</b><small>D0 ${esc(dtc(x.p.d0))} · ${esc(proxTxt(s))} · ${n} ${n === 1 ? 'animal' : 'animais'}</small>`}</button>`; }).join('')}
+      ${(() => { const ab = r.modo === 'aberto' ? sessaoD0(r) : null;
+        return ab && ab.mudou ? `<p class="achado aviso-t">O D0 deste protocolo estava marcado para ${esc(dtc(ab.mudou.de))}. Feito em ${esc(dtc(ab.mudou.para))}, as etapas andam junto: ${esc(proxTxt(ab))}.</p>` : ''; })()}
       <button class="opcao" data-acao="z-novo" aria-pressed="${r.modo === 'novo'}"><b>Protocolo novo</b>
         <small>copia as etapas, produtos e dias de um protocolo que já existe (ex.: 2ª IATF das vazias); o D0 é a data acima</small></button></div></div>`;
     if (r.modo === 'novo') {
@@ -289,11 +307,12 @@ MONTAR.d0 = function (r) {
   const novos = itens.filter((x) => !x.a), cheias = itens.filter((x) => x.us === 'cheia'), vazias = itens.filter((x) => x.us === 'vazia');
   const eccs = itens.filter((x) => typeof x.ecc === 'number');
   const srs = itens.filter((x) => x.a && x.sr);
-  const faltam = s.novo ? vaziasDoDG(r) : [];
+  const faltam = s.novo || s.pronto ? vaziasDoDG(r) : [];
   const lista = (l) => l.map(numD0).sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true })).join(', ');
   const linhas = [
     `D0 · ${faz(r.f).codigo} · ${dt(r.data)}`,
     s.novo ? `Protocolo novo: ${s.nome} (copiado de ${s.modelo.nome})` : `Protocolo: ${s.nome} (D0 ${dtc(s.d0)})`,
+    s.mudou ? `D0 estava marcado para ${dtc(s.mudou.de)}: passa para ${dtc(s.mudou.para)} e as etapas andam junto` : null,
     `Próximas etapas: ${proxTxt(s)}${cheias.length ? ' (menos as cheias)' : ''}`,
     `${n} ${n === 1 ? 'animal' : 'animais'}${vac && nov ? ` (${vac} ${vac === 1 ? 'vaca' : 'vacas'}, ${nov} ${nov === 1 ? 'novilha' : 'novilhas'})` : ''}`,
     ...s.zero.map((e) => { const c = itens.filter((x) => x.m.includes(e.id)).length; return `${nomeEtapaC(e.m)}: ${c} de ${n}`; }),
@@ -324,12 +343,7 @@ document.addEventListener('click', (ev) => {
   if (!b || tipoAtual() !== 'd0') return;
   const acao = b.dataset.acao, v = b.dataset.valor;
   if (acao === 'z-faz') return mexer((r) => { r.f = Number(v); r.modo = null; r.prot = null; r.modelo = null; r.etapas = []; r.nome = ''; r.lote = null; });
-  if (acao === 'z-prot') return mexer((r) => {
-    r.modo = 'aberto'; r.prot = Number(v);
-    const s = sessaoD0(r);
-    const ls = [...new Set(s.zero.map((e) => e.m.lote).filter(Boolean))];
-    r.lote = ls.length === 1 && S.idx.lotes.get(ls[0]) ? ls[0] : 'nenhum';
-  });
+  if (acao === 'z-prot') return mexer((r) => escolherProtD0(r, Number(v)));
   if (acao === 'z-novo') return mexer((r) => {
     r.modo = 'novo';
     if (!r.modelo) { const m = modelosD0(r.f)[0]; if (m) { r.modelo = m.p.id; r.etapas = m.et.map((e) => e.m.id); r.nome = nomeSugerido(m.p, r.data); } }
