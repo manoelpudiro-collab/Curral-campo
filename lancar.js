@@ -23,6 +23,10 @@ const CAT_SAL = ['sal_mineral', 'suplemento', 'racao'];
 const MOTIVOS = ['Vacinação', 'Vermifugação', 'Carrapato e mosca', 'Tratamento (doente)', 'Bicheira'];
 const UN = { ml: 'mL', dose: 'dose', unidade: 'un.', kg: 'kg', saco: 'saco', litro: 'L' };
 const produtos = (cats) => (S.dados.produtos || []).filter((p) => cats.includes(p.cat));
+// vacina ou remédio: todo produto do cadastro, menos sal/ração e sêmen (hormônio e material também: 044, pedido do
+// produtor em 07/12 — "não posso ficar sem a opção de marcar algum hormônio"); os de remédio primeiro
+const produtosRemedio = () => (S.dados.produtos || []).filter((p) => !CAT_SAL.includes(p.cat) && p.cat !== 'semen')
+  .map((p, i) => [CAT_REMEDIO.includes(p.cat) ? 0 : 1, i, p]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
 const prodPorId = (id) => (S.dados.produtos || []).find((p) => p.id === id) || null;
 const doseNum = (p) => { const m = String((p && p.dose) || '').match(/\d+(?:[.,]\d+)?/); return m ? m[0] : ''; };
 const animaisDoLote = (id) => S.dados.animais.filter((a) => a.st === 'ativo' && (a.lotes || []).includes(id));
@@ -303,7 +307,7 @@ const FORMS = {
       <button class="btn" data-acao="l-revisar" ${lerNum(r.mmTxt) !== null && r.mmTxt !== '' ? '' : 'disabled'}>Revisar e confirmar</button>`;
   },
   remedio(r) {
-    const ps = produtos(CAT_REMEDIO);
+    const ps = produtosRemedio();
     const p = r.prod ? prodPorId(r.prod) : null;
     if (!r.alvo) r.alvo = 'animais';
     const itens = r.itens || [];
@@ -446,7 +450,8 @@ const MONTAR = {
       linhas: [`Produto: ${nome}${dose ? ` · ${dose} por animal` : ''}`, r.motivo ? `Para: ${r.motivo}` : null,
         lote ? `Lote inteiro: ${lote.nome} (${faz(lote.f).codigo}) · ${n} animais cadastrados` : `${n} ${n === 1 ? 'animal' : 'animais'}: ${nums.join(', ')}`,
         car > 0 ? `Carência: ${car} dias · liberado para venda em ${dt(somarDias(r.data, car))}` : 'Sem carência',
-        p && qtd ? (p.compra ? `Baixa no estoque: ${numBR(qtd * n, 2)} ${un} no total` : 'Sem baixa no estoque (a compra desse produto ainda não foi lançada)') : null,
+        p && qtd ? (p.semest ? 'Sem baixa no estoque (produto sem controle de estoque)'
+          : `Baixa no estoque: ${numBR(qtd * n, 2)} ${un} no total${p.compra ? '' : ' · a compra ainda não foi lançada: o estoque fica negativo e o aviso lembra de lançar a compra'}`) : null,
         `Data: ${dt(r.data)}`, r.obs ? `Obs.: ${r.obs}` : null].filter(Boolean),
       total: `${n} ${n === 1 ? 'animal' : 'animais'}${qtd ? ` · ${numBR(qtd * n, 2)} ${un} no total` : ''}` };
   },

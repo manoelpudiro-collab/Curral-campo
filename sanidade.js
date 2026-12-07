@@ -25,7 +25,7 @@ const calAgora = () => (SAN().calendario || []).filter((c) => c.agora && (c.ids 
 
 const ALERTA_EST = {
   vencido: ['Vencido', 's-vazia'], acabou: ['Acabou', 's-vazia'], falta_manejo: ['Não dá para o manejo', 's-vazia'],
-  acabando: ['Acabando', 's-solteira'], vence: ['Vence logo', 's-solteira'], sem_compra: ['Sem compra lançada', 's-ativo'],
+  negativo: ['Falta lançar a compra', 's-vazia'], acabando: ['Acabando', 's-solteira'], vence: ['Vence logo', 's-solteira'], sem_compra: ['Sem compra lançada', 's-ativo'],
 };
 const unBR = (un, q) => (un === 'saco' ? (Number(q) === 1 ? 'saco' : 'sacos') : un === 'unidade' ? (Number(q) === 1 ? 'unidade' : 'unidades') : un || '');
 const estAlertas = () => (SAN().estoque || []).filter((e) => e.alerta && e.alerta !== 'sem_compra');
@@ -40,9 +40,11 @@ function frascos(e) {
 }
 function textoEstoque(e) {
   const partes = [];
-  if (e.saldo != null) partes.push(`tem ${F.dec(e.saldo, 2)} ${unBR(e.un, e.saldo)}${frascos(e)}`);
+  const neg = e.saldo != null && e.saldo < 0;   // usado sem compra lançada (044): mostra quanto falta lançar
+  if (neg) partes.push(`usado ${F.dec(-e.saldo, 2)} ${unBR(e.un, -e.saldo)} a mais do que as compras lançadas: lance a compra (com ou sem nota)`);
+  else if (e.saldo != null) partes.push(`tem ${F.dec(e.saldo, 2)} ${unBR(e.un, e.saldo)}${frascos(e)}`);
   if (e.usado_prot) partes.push(`${F.dec(e.usado_prot, 1)} ${unBR(e.un, e.usado_prot)} já usados nos protocolos`);
-  if (e.dias != null) partes.push(e.dias > 0 ? `dá para ~${F.int(e.dias)} dias (uso de ${F.dec(e.uso30, 1)} ${unBR(e.un, e.uso30)} em 30 dias)` : 'não dá para mais um dia');
+  if (e.dias != null && !neg) partes.push(e.dias > 0 ? `dá para ~${F.int(e.dias)} dias (uso de ${F.dec(e.uso30, 1)} ${unBR(e.un, e.uso30)} em 30 dias)` : 'não dá para mais um dia');
   if (e.manejo) partes.push(`manejo de ${dtc(e.manejo)} precisa de ${F.dec(e.precisa, 1)} ${unBR(e.un, e.precisa)}`);
   if (e.val) partes.push(`validade ${dt(e.val)}`);
   return partes.join(' · ');
@@ -115,7 +117,7 @@ function secSanidade() {
       <button class="btn sec" data-ir="#lancar/remedio">${I.saude}Lançar vacina ou remédio</button>`)}
     ${bloco('Em carência', 'não vender antes da data', `${carL}<p class="nota">O sistema não deixa lançar a venda de animal em carência.</p>`)}
     ${blocoConsumo()}
-    ${bloco('Estoque', 'pelos dias de uso e pelos manejos dos próximos 45 dias', `${estL}<p class="nota">Avisa quando o que sobrou dá para menos de 15 dias (pelo uso dos últimos 30) ou não dá para o próximo manejo. “Sem compra lançada”: o sistema não sabe quanto tem; mande a compra para lançar.</p>`)}`;
+    ${bloco('Estoque', 'pelos dias de uso e pelos manejos dos próximos 45 dias', `${estL}<p class="nota">Avisa quando o que sobrou dá para menos de 15 dias (pelo uso dos últimos 30) ou não dá para o próximo manejo. “Sem compra lançada”: o sistema não sabe quanto tem; mande a compra para lançar. “Falta lançar a compra”: foi usado mais do que as compras lançadas (comprou sem nota ou não lançou); o lançamento entra do mesmo jeito e o aviso das 5h lembra até lançar.</p>`)}`;
 }
 
 // avisos do sino (dono): vacina do calendário, carência e estoque
