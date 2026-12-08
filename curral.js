@@ -229,8 +229,9 @@ FORMS.curral = function (r) {
         <small>${g.pend ? `${g.pend} ${g.pend === 1 ? 'animal' : 'animais'} por fazer${esc(quem)}` : 'nenhum animal no protocolo ainda: use D0 da IATF'}</small></button>`;
     };
     const itemPronto = (p, perto) => `<button class="opcao" data-acao="c-d0" data-valor="${p.id}" ${perto ? '' : 'disabled'}>
-        <b>D0 · ${esc(p.nome)}</b>
+        <b>${typeof protDaPrimeira === 'function' && protDaPrimeira(p) ? 'DG + D0' : 'D0'} · ${esc(p.nome)}</b>
         <small>${esc(faz(p.f).codigo)} · D0 ${esc(dt(p.d0))} (${esc(relativo(p.d0))})${proximasDoProt(p) ? ` · ${esc(proximasDoProt(p))}` : ''}</small>
+        ${typeof protDaPrimeira === 'function' && protDaPrimeira(p) ? `<small>DG da ${esc(protDaPrimeira(p).nome)} primeiro: prenha fica fora; vazia vai para a 2ª IATF, o touro ou o descarte</small>` : ''}
         <small>${perto ? 'Pronto, ainda sem animais: toque para fazer o D0 (pôr as vacas no protocolo)' : 'Pronto, ainda sem animais: o D0 abre aqui perto do dia'}</small></button>`;
     const nLonge = longe.length + prontosLonge.length;
     return `${cabForm('curral')}

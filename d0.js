@@ -5,6 +5,10 @@
 // No tronco: número (animal novo é cadastrado na hora), o que tomou no D0, ECC, ultrassom (cheia fica fora da IATF),
 // parida/solteira. No fim: resumo e "Confirmar". Usa mexer, rasc, cabForm, campoData, acharAnimal, lerNum e a fila do lancar.js,
 // nomeEtapaC, ORDEM_ETAPA e avisoCopiaVelha do curral.js, normBrinco e lotesDaFaz do desmama.js.
+// DG + D0 (app 2.25, migração 045; pedido do produtor em 08/12/2026): no protocolo da 2ª IATF o cartão começa pelo DG da 1ª
+// (o protocolo da mesma fazenda com o nome sem o "2ª "): prenha fica fora; vazia vai para a 2ª IATF (ressinc), para o touro
+// (repasse, cobertura na fazenda) ou para o descarte. Vai para o sistema como "dgd0" (DG na inseminação + D0 das que ficam).
+// Usa expostasDo e iaParaDG do dg.js.
 'use strict';
 
 TIPOS_L.d0 = { t: 'D0 da IATF', ic: 'repro' };
@@ -12,6 +16,13 @@ const D0_DG_DIAS = 60;          // "faltam" no protocolo novo = vazias no DG dos
 const ehMosca = (m) => /mosca/i.test(m.prod || '');
 const ehVit = (m) => /vitamina/i.test(m.prod || '');
 const chaveD0 = (x) => (x.a ? `a${x.a}` : `n${x.n}`);
+const DESTINO_TXT = { iatf: '2ª IATF', touro: 'touro', descarte: 'descarte' };
+// a 1ª IATF de um protocolo da 2ª: mesma fazenda, mesmo nome sem o "2ª " (ex.: "2ª IATF novilhas 2025/26" ← "IATF novilhas 2025/26")
+function protDaPrimeira(p) {
+  if (!p || !/^2ª\s/.test(p.nome || '')) return null;
+  const n = p.nome.replace(/^2ª\s+/, '').trim().toLowerCase();
+  return S.dados.protocolos.find((x) => x.id !== p.id && x.f === p.f && String(x.nome || '').trim().toLowerCase() === n) || null;
+}
 
 // etapas com data de um protocolo, com o dia contado do D0 (pré-indução sem data fica de fora)
 function etapasDatadas(p) {
@@ -55,7 +66,7 @@ function sessaoD0(r) {
     const pronto = protVazio(p.id);
     const muda = pronto && r.data && r.data !== p.d0 && prontoMuda(p, r.data) ? diasEntre(p.d0, r.data) : 0;
     const linha = (e) => ({ id: e.m.id, m: e.m, dia: e.dia, prev: muda ? somarDias(e.m.prev, muda) : e.m.prev });
-    return { novo: false, pronto, p, nome: p.nome, d0: muda ? r.data : p.d0, mudou: muda ? { de: p.d0, para: r.data } : null,
+    return { novo: false, pronto, p, de: protDaPrimeira(p), nome: p.nome, d0: muda ? r.data : p.d0, mudou: muda ? { de: p.d0, para: r.data } : null,
       zero: et.filter((e) => e.dia === 0).map(linha), depois: et.filter((e) => e.dia > 0).map(linha) };
   }
   if (r.modo === 'novo') {
@@ -74,8 +85,8 @@ function proxTxt(s) {
   return [...dias.entries()].sort((x, y) => x[0].localeCompare(y[0]))
     .map(([d, l]) => `${l.some((e) => e.m.etapa === 'inseminacao') ? 'IATF' : `D${l[0].dia}`} em ${dtc(d)}`).join(' · ');
 }
-const naFilaD0 = (id) => fila().some((x) => x.tipo === 'd0' && ((x.dados || {}).itens || []).some((it) => it.a === id));
-const numNaFilaD0 = (n) => fila().some((x) => x.tipo === 'd0' && ((x.dados || {}).itens || []).some((it) => it.n && it.n === n));
+const naFilaD0 = (id) => fila().some((x) => (x.tipo === 'd0' || x.tipo === 'dgd0') && ((x.dados || {}).itens || []).some((it) => it.a === id));
+const numNaFilaD0 = (n) => fila().some((x) => (x.tipo === 'd0' || x.tipo === 'dgd0') && ((x.dados || {}).itens || []).some((it) => it.n && it.n === n));
 // onde o animal já está: neste protocolo, ou em outro com etapa prevista
 function protDoAnimal(a, protId, data = hojeISO()) {
   const l = S.idx.aplic.get(a.id) || [];
@@ -149,6 +160,7 @@ FORMS.d0 = function (r) {
   const s = sessaoD0(r);
   if (!s) return `${cabForm('d0')}<p class="achado nao">O protocolo desta sessão não está mais na cópia do celular.</p>
     <button class="btn sec" data-acao="z-trocar">Escolher de novo</button>`;
+  if (s.de) return formDGD0(r, s);
   const itens = r.itens || [];
   const faltam = s.novo || s.pronto ? vaziasDoDG(r) : [];
   const nomes = new Map(s.zero.map((e) => [e.id, nomeEtapaC(e.m)]));
@@ -189,8 +201,9 @@ function comecoD0(r) {
         const s = sessaoD0({ modo: 'aberto', prot: x.p.id, data: r.data });
         const n = new Set(S.dados.aplicacoes.filter((y) => s.zero.some((e) => e.id === y[0])).map((y) => y[1])).size;
         return `<button class="opcao" data-acao="z-prot" data-valor="${x.p.id}" aria-pressed="${r.modo === 'aberto' && r.prot === x.p.id}">
-          ${s.pronto ? `<b>Começar: ${esc(x.p.nome)}</b><small>protocolo pronto, ainda sem animais · D0 ${esc(dtc(s.d0))}${s.mudou ? ` (estava para ${esc(dtc(s.mudou.de))})` : ''} · ${esc(proxTxt(s))}</small>`
-            : `<b>Pôr mais animais: ${esc(x.p.nome)}</b><small>D0 ${esc(dtc(x.p.d0))} · ${esc(proxTxt(s))} · ${n} ${n === 1 ? 'animal' : 'animais'}</small>`}</button>`; }).join('')}
+          ${s.pronto ? `<b>Começar: ${s.de ? 'DG + D0 · ' : ''}${esc(x.p.nome)}</b><small>protocolo pronto, ainda sem animais · D0 ${esc(dtc(s.d0))}${s.mudou ? ` (estava para ${esc(dtc(s.mudou.de))})` : ''} · ${esc(proxTxt(s))}</small>`
+            : `<b>Pôr mais animais: ${s.de ? 'DG + D0 · ' : ''}${esc(x.p.nome)}</b><small>D0 ${esc(dtc(x.p.d0))} · ${esc(proxTxt(s))} · ${n} ${n === 1 ? 'animal' : 'animais'}</small>`}
+          ${s.de ? `<small>DG da ${esc(s.de.nome)} primeiro: prenha fica fora; vazia vai para a 2ª IATF, o touro ou o descarte</small>` : ''}</button>`; }).join('')}
       ${(() => { const ab = r.modo === 'aberto' ? sessaoD0(r) : null;
         return ab && ab.mudou ? `<p class="achado aviso-t">O D0 deste protocolo estava marcado para ${esc(dtc(ab.mudou.de))}. Feito em ${esc(dtc(ab.mudou.para))}, as etapas andam junto: ${esc(proxTxt(ab))}.</p>` : ''; })()}
       <button class="opcao" data-acao="z-novo" aria-pressed="${r.modo === 'novo'}"><b>Protocolo novo</b>
@@ -207,12 +220,16 @@ function comecoD0(r) {
           <p class="nota">${s.zero.length ? `D0 em ${esc(dtc(r.data))}` : '⚠️ Sem etapa no D0'} · ${s.depois.length ? esc(proxTxt(s)) : '⚠️ sem etapa depois do D0'}</p></div>`;
       }
     }
-    corpo += `<div class="campo"><span>Lote dos animais</span><div class="opcoes">
-      ${lts.map((l) => `<button class="opcao" data-acao="z-lote" data-valor="${l.id}" aria-pressed="${r.lote === l.id}"><b>Lote ${esc(l.nome)}</b><small>${animaisDoLote(l.id).length} cabeças hoje</small></button>`).join('')}
-      <button class="opcao" data-acao="z-lote" data-valor="nenhum" aria-pressed="${r.lote === 'nenhum'}"><b>Não mudar de lote</b><small>cada animal fica onde está</small></button></div></div>`;
+    const comDG = r.modo === 'aberto' && !!(sessaoD0(r) || {}).de;
+    const escolhaLote = (titulo, acao, atual) => `<div class="campo"><span>${titulo}</span><div class="opcoes">
+      ${lts.map((l) => `<button class="opcao" data-acao="${acao}" data-valor="${l.id}" aria-pressed="${atual === l.id}"><b>Lote ${esc(l.nome)}</b><small>${animaisDoLote(l.id).length} cabeças hoje</small></button>`).join('')}
+      <button class="opcao" data-acao="${acao}" data-valor="nenhum" aria-pressed="${atual === 'nenhum' || (acao !== 'z-lote' && typeof atual !== 'number')}"><b>Não mudar de lote</b><small>cada animal fica onde está</small></button></div></div>`;
+    corpo += escolhaLote(comDG ? 'Lote das vazias que vão para a 2ª IATF' : 'Lote dos animais', 'z-lote', r.lote);
+    if (comDG) corpo += escolhaLote('Lote das vazias que vão para o touro', 'z-lt', r.loteTouro) + escolhaLote('Lote do descarte', 'z-ld', r.loteDesc);
   }
   return `${cabForm('d0')}
     <p class="nota">D0 no tronco: digite o número de cada vaca ou novilha, marque o que ela tomou, o ECC e o ultrassom. Animal que não está no cadastro é cadastrado na hora. Funciona sem internet.</p>
+    <p class="nota">Na 2ª IATF o DG vem primeiro: prenha fica fora; vazia vai para a 2ª IATF (ressinc), para o touro ou para o descarte.</p>
     ${campoData(r)}
     <div class="campo"><span>Fazenda</span><div class="chips">${fz.map((f) => `<button class="chip" data-acao="z-faz" data-valor="${f.id}" aria-pressed="${r.f === f.id}">${esc(f.codigo)}</button>`).join('')}</div></div>
     ${corpo}
@@ -295,10 +312,11 @@ function d0PorNaLista(r) {
   limparCartaoD0(r);
   return true;
 }
-function limparCartaoD0(r) { r.num = ''; r.sel = null; r.us = ''; r.eccTxt = ''; r.obsTxt = ''; r.srSel = ''; r.cat = ''; r.editando = null; }
+function limparCartaoD0(r) { r.num = ''; r.sel = null; r.us = ''; r.eccTxt = ''; r.obsTxt = ''; r.srSel = ''; r.cat = ''; r.editando = null; r.dg = ''; r.dest = ''; r.diasTxt = ''; }
 
 MONTAR.d0 = function (r) {
   const s = sessaoD0(r);
+  if (s && s.de) return montarDGD0(r, s);
   const itens = r.itens || [];
   const n = itens.length;
   const numD0 = (x) => (x.a ? (S.idx.porId.get(x.a) || {}).n || '?' : x.n);
@@ -337,6 +355,215 @@ MONTAR.d0 = function (r) {
   };
 };
 
+// ------------------------------------------------------------------ DG + D0 da 2ª IATF (app 2.25, migração 045)
+// a inseminação que este DG confere (a última sem resultado, de 20 a 150 dias antes), como na tela de DG
+const iaDoDG = (a, data) => (typeof iaParaDG === 'function' ? iaParaDG(a, data) : null);
+// DG desta fêmea já lançado no dia (veio na cópia)
+const dgNoDia = (a, data) => (S.idx.eventos.get(a.id) || []).find((e) => e.t === 'diagnostico_gestacao' && e.dg && e.d === data) || null;
+// fez a 1ª IATF em outro protocolo (ex.: vaca no tronco das novilhas)
+function iaDeOutro(a, s, data) {
+  const ia = iaDoDG(a, data);
+  return ia && ia.prot && ia.prot !== s.de.id ? S.idx.prot.get(ia.prot) || { nome: 'outro protocolo' } : null;
+}
+// faltam: inseminadas na 1ª IATF, ainda no rebanho, sem DG depois da inseminação e fora da 2ª IATF
+function faltamDGD0(r, s) {
+  const passou = new Set((r.itens || []).filter((x) => x.a).map((x) => x.a));
+  return expostasDo(s.de.id).filter((a) => !passou.has(a.id) && !naFilaD0(a.id)).filter((a) => {
+    const ia = (S.idx.insem.get(a.id) || []).filter((i) => i.prot === s.de.id).slice(-1)[0];
+    if (ia && ia.dg) return false;
+    const desde = ia ? ia.d : s.de.d0;
+    if ((S.idx.eventos.get(a.id) || []).some((e) => e.t === 'diagnostico_gestacao' && e.dg && e.d > desde)) return false;
+    return !protDoAnimal(a, s.p.id, r.data).neste;
+  }).sort((x, y) => x.n.localeCompare(y.n, 'pt-BR', { numeric: true }));
+}
+const dgDe = (x) => x.r || x.dgJa || '';
+const loteNome = (id) => (typeof id === 'number' ? (S.idx.lotes.get(id) || {}).nome || '?' : null);
+function avisosDGD0(a, it, s) {
+  const l = [];
+  if (a && a.c === 'descarte' && it.destino !== 'descarte') l.push('está como descarte');
+  const impl = s.zero.filter((e) => e.m.etapa === 'implante').map((e) => e.id);
+  if (it.destino === 'iatf' && impl.length && !impl.some((id) => it.m.includes(id))) l.push('sem implante');
+  if (typeof it.ecc === 'number' && it.ecc < 2) l.push(`ECC ${numBR(it.ecc, 2)} (baixo)`);
+  return l.join(' · ');
+}
+
+function formDGD0(r, s) {
+  const itens = r.itens || [];
+  const faltam = faltamDGD0(r, s);
+  const nomes = new Map(s.zero.map((e) => [e.id, nomeEtapaC(e.m)]));
+  const np = itens.filter((x) => dgDe(x) === 'p').length, nv = itens.filter((x) => dgDe(x) === 'v').length;
+  const nd = (d) => itens.filter((x) => x.destino === d).length;
+  const lotes = [`2ª IATF: ${typeof r.lote === 'number' ? `lote ${loteNome(r.lote)}` : 'ficam no lote de hoje'}`,
+    `touro: ${loteNome(r.loteTouro) ? `lote ${loteNome(r.loteTouro)}` : 'ficam no lote de hoje'}`,
+    `descarte: ${loteNome(r.loteDesc) ? `lote ${loteNome(r.loteDesc)}` : 'ficam no lote de hoje'}`];
+  return `${cabForm('d0')}
+    <div class="bloco curral-cab"><div><p class="curral-t">DG + D0 · ${esc(s.nome)}</p>
+      <p class="curral-s">${esc(faz(r.f).codigo)} · DG da ${esc(s.de.nome)} · lançando em ${esc(dtc(r.data))}</p>
+      <p class="curral-s">2ª IATF${s.pronto ? ' (protocolo pronto)' : ''}: D0 ${esc(dtc(s.d0))} · ${esc(proxTxt(s))}</p>
+      ${s.mudou ? `<p class="curral-s aviso-t">O D0 estava para ${esc(dtc(s.mudou.de))}: as etapas andam junto.</p>` : ''}
+      <p class="curral-s">${esc(lotes.join(' · '))}</p></div>
+      <button class="link" data-acao="z-trocar">trocar</button></div>
+    ${avisoCopiaVelha()}
+    <div class="curral-conta"><span><b>${itens.length}</b> ${itens.length === 1 ? 'passou' : 'passaram'} · <b>${np}</b> ${np === 1 ? 'prenha' : 'prenhas'} · <b>${nv}</b> ${nv === 1 ? 'vazia' : 'vazias'}${np + nv ? ` · ${Math.round((100 * np) / (np + nv))}%` : ''}</span>
+      <span>faltam <b>${faltam.length}</b>${faltam.length ? ` <button class="link" data-acao="z-faltam">${r.verFaltam ? 'esconder' : 'ver'}</button>` : ''}</span></div>
+    ${nv ? `<p class="nota">Vazias: 2ª IATF <b>${nd('iatf')}</b> · touro <b>${nd('touro')}</b> · descarte <b>${nd('descarte')}</b></p>` : ''}
+    ${r.verFaltam && faltam.length ? `<p class="nota">${esc(faltam.map((a) => a.n).join(', '))}</p>` : ''}
+    <label class="campo"><span>Número do animal</span><input id="z-num" class="num-grande" inputmode="numeric" autocomplete="off" autocapitalize="characters"
+      spellcheck="false" enterkeyhint="done" value="${esc(r.num || '')}" placeholder="brinco"></label>
+    <div id="z-cartao">${cartaoDGD0(r, s)}</div>
+    ${itens.length ? `<div class="bloco"><h2 class="h2">${I.ok}Passaram (${itens.length})</h2><div class="lista">${itens.slice().reverse().map((x) => {
+      const a = x.a ? S.idx.porId.get(x.a) : null, k = chaveD0(x), dg = dgDe(x);
+      const fora = x.destino === 'iatf' ? s.zero.filter((e) => !x.m.includes(e.id) && !ehVit(e.m)).map((e) => nomes.get(e.id)) : [];
+      const tit = `${a ? a.n : x.n}${a ? '' : ` · nova (${x.cat === 'novilha' ? 'novilha' : 'vaca'})`} · ${dg === 'p' ? `prenha${x.dias ? ` ${x.dias} dias` : ''}` : `vazia → ${DESTINO_TXT[x.destino]}`}`;
+      const meta = [x.dgJa ? 'DG já lançado antes' : null, x.destino === 'iatf' ? `${x.m.length} de ${s.zero.length} etapas` : null,
+        typeof x.ecc === 'number' ? `ECC ${numBR(x.ecc, 2)}` : null, x.sr ? x.sr : null,
+        fora.length ? `⚠️ não tomou: ${fora.join(', ')}` : null, x.aviso ? `⚠️ ${x.aviso}` : null, x.obs].filter(Boolean).join(' · ');
+      return `<div class="item item-fixo"><span><span class="item-t">${esc(tit)}</span>
+        <span class="item-m${x.aviso || fora.length ? ' aviso-t' : ''}">${esc(meta || (a ? resumo(a) : ''))}</span></span>
+        ${r.editando === k ? '<span class="acoes-item"><b class="aviso-t">✏️ corrigindo</b></span>'
+          : `<span class="acoes-item"><button class="link" data-acao="z-corrigir" data-valor="${esc(k)}">corrigir</button>
+        <button class="link perigo-t" data-acao="z-tirar" data-valor="${esc(k)}">tirar</button></span>`}</div>`; }).join('')}</div></div>` : ''}
+    <button class="btn" data-acao="l-revisar" ${itens.length ? '' : 'disabled'}>Terminar e revisar</button>`;
+}
+
+// o cartão do animal: 1) DG; 2) destino da vazia; 3) o que tomou no D0 (só 2ª IATF), situação, ECC, observação
+function cartaoDGD0(r, s) {
+  if (!String(r.num || '').trim()) return '<p class="achado">Digite o número e toque em <b>Pronto</b>. Os que já passaram ficam na lista abaixo.</p>';
+  const x = resolverD0(r, s);
+  if (x.erro) return `<p class="achado nao">${esc(x.erro)}</p>`;
+  if (x.jaPassou) return `<p class="achado aviso-t">A ${esc(x.nome)} já passou neste tronco. <button class="link" data-acao="z-corrigir" data-valor="${esc(x.jaPassou)}">corrigir</button></p>`;
+  const a = x.a || null;
+  const outro = a ? iaDeOutro(a, s, r.data) : null;
+  if (outro) return `<p class="achado nao">A ${esc(a.n)} fez a 1ª IATF no ${esc(outro.nome)}. Este tronco é da ${esc(s.de.nome)}: abra o DG + D0 da 2ª ${esc(outro.nome)}.</p>`;
+  const ja = a ? dgNoDia(a, r.data) : null;
+  if (ja && ja.dg === 'positivo') return `<p class="achado sim"><b>${esc(a.n)}</b> já tem DG de ${esc(dtc(r.data))}: prenha. Nada a lançar aqui.</p>`;
+  const corrigindo = r.editando === x.k && itemD0(r, x.k);
+  const cat = a ? a.c : r.cat;
+  const ia = a ? iaDoDG(a, r.data) : null;
+  const ecc = a ? ultimoEcc(a) : null;
+  const dg = ja ? 'v' : r.dg;
+  const dest = dg === 'v' ? r.dest || 'iatf' : null;
+  const sel = r.sel || padraoD0(s, '');
+  const fora = s.zero.filter((e) => !sel.includes(e.id));
+  const srAtual = a ? a.sr : null;
+  const srSel = r.srSel || (srAtual === 'parida' || srAtual === 'solteira' ? srAtual : '');
+  const notaDest = { iatf: `Entra na 2ª IATF: D0 hoje · ${proxTxt(s)}.`,
+    touro: `Vai para o touro (repasse, cobertura na fazenda)${loteNome(r.loteTouro) ? `: lote ${loteNome(r.loteTouro)}` : ''}. Fica fora da 2ª IATF.`,
+    descarte: `Passa para descarte${loteNome(r.loteDesc) ? `: lote ${loteNome(r.loteDesc)}` : ''}. Fica fora da 2ª IATF.` };
+  const chipDest = (d, t) => `<button class="chip" data-acao="z-dest" data-valor="${d}" aria-pressed="${dest === d}" ${!a && d !== 'iatf' ? 'disabled' : ''}>${t}</button>`;
+  return `<div class="bloco curral-animal">
+    ${corrigindo ? `<p class="achado aviso-t">✏️ Corrigindo a ${esc(a ? a.n : x.novo)}. Mude o que precisar e toque em <b>Pronto</b>. Se desistir, ela continua na lista como estava.</p>` : ''}
+    ${a ? `<p class="achado sim"><b>${esc(a.n)}</b> · ${esc(resumo(a))}${ia ? ` · IATF ${esc(dtc(ia.d))}${ia.sem ? ` (${esc(ia.sem)})` : ''}` : ' · sem IATF anotada'}${ecc ? ` · último ECC ${esc(numBR(ecc.ecc, 2))}` : ''}</p>`
+      : `<p class="achado aviso-t">A <b>${esc(x.novo)}</b> não está no cadastro. Ela é cadastrada agora na ${esc(faz(r.f).codigo)}.</p>
+        <div class="chips"><button class="chip" data-acao="z-cat" data-valor="matriz" aria-pressed="${r.cat === 'matriz'}">Vaca</button>
+        <button class="chip" data-acao="z-cat" data-valor="novilha" aria-pressed="${r.cat === 'novilha'}">Novilha</button></div>`}
+    ${a && a.c === 'descarte' ? '<p class="nota aviso-t">⚠️ Está como descarte no cadastro.</p>' : ''}
+    <div class="campo"><span>1 · DG (ultrassom)</span>
+      ${ja ? `<p class="achado aviso-t">DG de ${esc(dtc(r.data))} já lançado: <b>vazia</b>. Falta só o destino.</p>`
+        : `<div class="chips"><button class="chip" data-acao="z-dg" data-valor="p" aria-pressed="${dg === 'p'}">Prenha</button>
+        <button class="chip" data-acao="z-dg" data-valor="v" aria-pressed="${dg === 'v'}">Vazia</button></div>`}</div>
+    ${dg === 'p' ? `<label class="campo"><span>Dias de gestação (se o ultrassom disser)</span><input id="z-dias" inputmode="numeric" autocomplete="off" enterkeyhint="done" value="${esc(r.diasTxt || '')}" placeholder="opcional"></label>
+      <p class="nota">Prenha fica fora da 2ª IATF.</p>` : ''}
+    ${dg === 'v' ? `<div class="campo"><span>2 · Vazia: o que fazer</span><div class="chips quebra">
+      ${chipDest('iatf', '2ª IATF (ressinc)')}${chipDest('touro', 'Touro')}${chipDest('descarte', 'Descarte')}</div>
+      <p class="nota">${esc(notaDest[dest])}${a ? '' : ' Animal novo: touro ou descarte só depois de cadastrar (pela conversa com o Claude).'}</p></div>` : ''}
+    ${dest === 'iatf' ? `<div class="campo"><span>3 · Tomou no D0</span><div class="chips quebra">${s.zero.map((e) => `<button class="chip cetapa" data-acao="z-etapa" data-valor="${e.id}" aria-pressed="${sel.includes(e.id)}">${esc(nomeEtapaC(e.m))}</button>`).join('')}</div>
+      <p class="nota">${fora.length ? `Não tomou: ${esc(fora.map((e) => nomeEtapaC(e.m)).join(', '))}.` : 'Tomou tudo. Toque no que ela não tomou.'}</p></div>` : ''}
+    ${cat === 'matriz' && dg === 'v' ? `<div class="campo"><span>Situação${a ? '' : ' (obrigatório)'}</span><div class="chips">
+      <button class="chip" data-acao="z-sr" data-valor="parida" aria-pressed="${srSel === 'parida'}">Parida (bezerro ao pé)</button>
+      <button class="chip" data-acao="z-sr" data-valor="solteira" aria-pressed="${srSel === 'solteira'}">Solteira</button></div></div>` : ''}
+    <label class="campo"><span>ECC (1 a 5)</span><input id="z-ecc" inputmode="decimal" autocomplete="off" enterkeyhint="done" value="${esc(r.eccTxt || '')}" placeholder="ex.: 3 ou 2,5 (opcional)"></label>
+    <label class="campo"><span>Observação</span><input id="z-obs" autocomplete="off" enterkeyhint="done" value="${esc(r.obsTxt || '')}" placeholder="opcional"></label>
+    <button class="btn" data-acao="z-add">${I.ok}${corrigindo ? 'Pronto · guardar a correção' : 'Pronto · próximo'}</button></div>`;
+}
+
+function dgd0PorNaLista(r, s) {
+  const x = resolverD0(r, s);
+  if (x.erro || x.jaPassou || (!x.a && !x.novo)) { avisar(x.erro || (x.jaPassou ? 'Esse já passou. Toque em corrigir.' : 'Digite o número.')); return false; }
+  const a = x.a || null;
+  const outro = a ? iaDeOutro(a, s, r.data) : null;
+  if (outro) { avisar(`A ${a.n} é da ${outro.nome}.`); return false; }
+  const ja = a ? dgNoDia(a, r.data) : null;
+  if (ja && ja.dg === 'positivo') { avisar(`A ${a.n} já está prenha no DG de hoje.`); return false; }
+  const dg = ja ? 'v' : r.dg;
+  if (!dg) { avisar('Toque em Prenha ou Vazia.'); return false; }
+  if (x.novo && !['matriz', 'novilha'].includes(r.cat)) { avisar('Animal novo: toque em Vaca ou Novilha.'); return false; }
+  const cat = a ? a.c : r.cat;
+  let dias = null;
+  if (dg === 'p' && String(r.diasTxt || '').trim()) {
+    dias = Math.round(lerNum(r.diasTxt));
+    if (!(dias >= 25 && dias <= 290)) { avisar('Dias de gestação: de 25 a 290 (ou deixe em branco).'); return false; }
+  }
+  const dest = dg === 'v' ? r.dest || 'iatf' : null;
+  if (!a && dest && dest !== 'iatf') { avisar('Animal novo: para touro ou descarte, cadastre antes pela conversa com o Claude.'); return false; }
+  let sel = [];
+  if (dest === 'iatf') {
+    const zero = new Set(s.zero.map((e) => e.id));
+    sel = (r.sel || padraoD0(s, '')).filter((id) => zero.has(id));
+    if (!sel.length) { avisar('Marque o que ela tomou no D0.'); return false; }
+  }
+  let ecc = null;
+  if (String(r.eccTxt || '').trim()) {
+    ecc = lerNum(r.eccTxt);
+    if (ecc === null || ecc < 1 || ecc > 5) { avisar('ECC vai de 1 a 5 (ex.: 3 ou 2,5).'); return false; }
+    ecc = Math.round(ecc * 4) / 4;
+  }
+  const srAtual = a ? a.sr : null;
+  const srSel = r.srSel || (srAtual === 'parida' || srAtual === 'solteira' ? srAtual : '');
+  if (x.novo && cat === 'matriz' && dg === 'v' && !srSel) { avisar('Vaca nova: toque em Parida ou Solteira.'); return false; }
+  const sr = cat === 'matriz' && dg === 'v' && srSel ? srSel : null;
+  const obs = String(r.obsTxt || '').trim().slice(0, 200);
+  const novo = { ...(a ? { a: a.id } : { n: x.novo, cat: r.cat }), ...(ja ? { dgJa: 'v' } : { r: dg }), ...(dias ? { dias } : {}),
+    ...(dest ? { destino: dest } : {}), m: sel, ...(sr ? { sr } : {}), ...(ecc !== null ? { ecc } : {}), ...(obs ? { obs } : {}) };
+  const aviso = avisosDGD0(a, novo, s);
+  if (aviso) novo.aviso = aviso;
+  const k = chaveD0(novo);
+  const corrigindo = r.editando === k && itemD0(r, k);
+  r.itens = corrigindo ? r.itens.map((y) => (chaveD0(y) === k ? novo : y)) : [...(r.itens || []), novo];
+  limparCartaoD0(r);
+  return true;
+}
+
+function montarDGD0(r, s) {
+  const itens = r.itens || [];
+  const n = itens.length;
+  const num = (x) => (x.a ? (S.idx.porId.get(x.a) || {}).n || '?' : x.n);
+  const lista = (l) => l.map(num).sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true })).join(', ');
+  const pr = itens.filter((x) => dgDe(x) === 'p'), vz = itens.filter((x) => dgDe(x) === 'v');
+  const iatf = itens.filter((x) => x.destino === 'iatf'), touro = itens.filter((x) => x.destino === 'touro'), desc = itens.filter((x) => x.destino === 'descarte');
+  const ja = itens.filter((x) => x.dgJa), novos = itens.filter((x) => !x.a);
+  const eccs = itens.filter((x) => typeof x.ecc === 'number');
+  const faltam = faltamDGD0(r, s);
+  const lt = loteNome(r.loteTouro), ld = loteNome(r.loteDesc);
+  const ndg = pr.length + vz.length;
+  const linhas = [
+    `DG + D0 · ${faz(r.f).codigo} · ${dt(r.data)}`,
+    `DG da ${s.de.nome}: ${pr.length} ${pr.length === 1 ? 'prenha' : 'prenhas'} e ${vz.length} ${vz.length === 1 ? 'vazia' : 'vazias'} de ${ndg}${ndg ? ` (${Math.round((100 * pr.length) / ndg)}% de prenhez)` : ''}`,
+    pr.length ? `Prenhas, fora da 2ª IATF (${pr.length}): ${lista(pr)}` : null,
+    iatf.length ? `Vazias → 2ª IATF (${iatf.length}): ${lista(iatf)}` : null,
+    touro.length ? `Vazias → touro (${touro.length}): ${lista(touro)} · ${lt ? `vão para o lote ${lt}` : 'ficam no lote de hoje'}` : null,
+    desc.length ? `Vazias → descarte (${desc.length}): ${lista(desc)} · passam a descarte · ${ld ? `vão para o lote ${ld}` : 'ficam no lote de hoje'}` : null,
+    ja.length ? `DG já lançado antes (não grava de novo): ${lista(ja)}` : null,
+    iatf.length ? `${s.nome}: D0 ${dtc(s.d0)} · ${proxTxt(s)}` : null,
+    iatf.length && s.mudou ? `D0 estava marcado para ${dtc(s.mudou.de)}: passa para ${dtc(s.mudou.para)} e as etapas andam junto` : null,
+    ...(iatf.length ? s.zero.map((e) => `${nomeEtapaC(e.m)}: ${iatf.filter((x) => x.m.includes(e.id)).length} de ${iatf.length}`) : []),
+    iatf.length ? `Lote da 2ª IATF: ${typeof r.lote === 'number' ? `vão para o ${nomeLoteD0(r)}` : 'cada animal fica onde está'}` : null,
+    novos.length ? `Cadastradas agora (${novos.length}): ${novos.map((x) => `${x.n} (${x.cat === 'novilha' ? 'novilha' : `vaca${x.sr ? ` ${x.sr}` : ''}`})`).join(', ')}` : null,
+    eccs.length ? `ECC: ${eccs.length} ${eccs.length === 1 ? 'animal' : 'animais'}, média ${numBR(eccs.reduce((t, x) => t + x.ecc, 0) / eccs.length, 2)}` : null,
+    ...itens.filter((x) => x.aviso).map((x) => `${num(x)}: ⚠️ ${x.aviso}`),
+    faltam.length ? `Da ${s.de.nome} sem DG ainda (${faltam.length}): ${faltam.map((a) => a.n).join(', ')}` : null,
+  ].filter(Boolean);
+  return {
+    tipo: 'dgd0',
+    dados: { data: r.data, f: r.f, prot: s.p.id, de: s.de.id, ...(typeof r.lote === 'number' ? { lote: r.lote } : {}),
+      ...(typeof r.loteTouro === 'number' ? { lote_touro: r.loteTouro } : {}), ...(typeof r.loteDesc === 'number' ? { lote_desc: r.loteDesc } : {}),
+      itens: itens.map((x) => { const y = { ...x }; delete y.aviso; delete y.dgJa; if (y.destino !== 'iatf') delete y.m; return y; }) },
+    resumo: `DG + D0 ${dtc(r.data)} (${faz(r.f).codigo}) · ${s.nome}: ${pr.length} ${pr.length === 1 ? 'prenha' : 'prenhas'}, ${vz.length} ${vz.length === 1 ? 'vazia' : 'vazias'}`,
+    linhas,
+    total: `${n} ${n === 1 ? 'animal' : 'animais'} · ${pr.length} ${pr.length === 1 ? 'prenha' : 'prenhas'} · 2ª IATF ${iatf.length} · touro ${touro.length} · descarte ${desc.length}`,
+  };
+}
+
 // ------------------------------------------------------------------ toques, digitação e Enter do D0
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-acao^="z-"]');
@@ -356,6 +583,10 @@ document.addEventListener('click', (ev) => {
   });
   if (acao === 'z-netapa') return mexer((r) => { const id = Number(v); r.etapas = (r.etapas || []).includes(id) ? r.etapas.filter((x) => x !== id) : [...(r.etapas || []), id]; });
   if (acao === 'z-lote') return mexer((r) => { r.lote = v === 'nenhum' ? 'nenhum' : Number(v); });
+  if (acao === 'z-lt') return mexer((r) => { r.loteTouro = v === 'nenhum' ? 'nenhum' : Number(v); });
+  if (acao === 'z-ld') return mexer((r) => { r.loteDesc = v === 'nenhum' ? 'nenhum' : Number(v); });
+  if (acao === 'z-dg') return mexer((r) => { r.dg = v; if (v === 'v' && !r.dest) r.dest = 'iatf'; });
+  if (acao === 'z-dest') return mexer((r) => { r.dest = v; });
   if (acao === 'z-comecar') {
     const r0 = rasc('d0');
     if (r0.modo === 'novo' && S.dados.protocolos.some((p) => p.f === r0.f && p.nome.trim().toLowerCase() === String(r0.nome || '').trim().toLowerCase())) {
@@ -387,7 +618,7 @@ document.addEventListener('click', (ev) => {
   });
   if (acao === 'z-add') {
     let ok = false;
-    mexer((r) => { ok = d0PorNaLista(r); });
+    mexer((r) => { const s = sessaoD0(r); ok = s && s.de ? dgd0PorNaLista(r, s) : d0PorNaLista(r); });
     if (ok) setTimeout(() => $('#z-num')?.focus(), 30);
     return;
   }
@@ -417,6 +648,7 @@ document.addEventListener('click', (ev) => {
       r.num = x.a ? (S.idx.porId.get(x.a) || {}).n || '' : x.n;
       r.sel = x.m.slice(); r.us = x.us || ''; r.eccTxt = typeof x.ecc === 'number' ? String(x.ecc).replace('.', ',') : '';
       r.obsTxt = x.obs || ''; r.srSel = x.sr || ''; r.cat = x.cat || '';
+      r.dg = x.r || ''; r.dest = x.destino || ''; r.diasTxt = x.dias ? String(x.dias) : '';
     });
     setTimeout(() => { $('#z-num')?.scrollIntoView({ block: 'center' }); }, 30);
   }
@@ -426,13 +658,14 @@ document.addEventListener('input', (ev) => {
   const el = ev.target;
   if (!el.id || !el.id.startsWith('z-') || tipoAtual() !== 'd0') return;
   mexer((r) => {
-    if (el.id === 'z-num') { r.num = el.value; r.sel = null; r.us = ''; r.srSel = ''; r.cat = ''; r.eccTxt = ''; r.obsTxt = ''; }
+    if (el.id === 'z-num') { r.num = el.value; r.sel = null; r.us = ''; r.srSel = ''; r.cat = ''; r.eccTxt = ''; r.obsTxt = ''; r.dg = ''; r.dest = ''; r.diasTxt = ''; }
+    if (el.id === 'z-dias') r.diasTxt = el.value;
     if (el.id === 'z-ecc') r.eccTxt = el.value;
     if (el.id === 'z-obs') r.obsTxt = el.value;
     if (el.id === 'z-nome') r.nome = el.value;
   }, false);
   const r = rasc('d0');
-  if (el.id === 'z-num') { const s = sessaoD0(r); if (s) $('#z-cartao').innerHTML = cartaoD0(r, s); }
+  if (el.id === 'z-num') { const s = sessaoD0(r); if (s) $('#z-cartao').innerHTML = s.de ? cartaoDGD0(r, s) : cartaoD0(r, s); }
   if (el.id === 'z-nome') { const btn = $('[data-acao="z-comecar"]'); if (btn) btn.disabled = !prontoComecoD0(r); }
 });
 
@@ -440,6 +673,8 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Enter' || !ev.target.id || !ev.target.id.startsWith('z-') || tipoAtual() !== 'd0') return;
   ev.preventDefault();
   if (ev.target.id === 'z-nome') { ev.target.blur(); return; }
+  if (ev.target.id === 'z-num' && (sessaoD0(rasc('d0')) || {}).de) { ev.target.blur(); return; }
+  if (ev.target.id === 'z-dias') { ev.target.blur(); return; }
   if (ev.target.id === 'z-num' && $('#z-ecc')) { $('#z-ecc').focus(); return; }
   const add = $('[data-acao="z-add"]');
   if (add) add.click(); else avisar((rasc('d0').num || '') ? 'Veja o aviso embaixo do número.' : 'Digite o número do animal.');

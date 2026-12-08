@@ -65,7 +65,7 @@ async function enviarFila(manual = false) {
     for (const x of l) {
       const r = porUid.get(x.uid);
       if (!r || r.erro) { resto.push(x); continue; }   // não chegou ou erro do sistema: tenta de novo depois
-      env.unshift({ uid: x.uid, tipo: x.tipo, resumo: x.resumo, ok: !!r.ok, texto: r.texto || '', feito: x.feito, enviado: new Date().toISOString(),
+      env.unshift({ uid: x.uid, tipo: x.tipo, ...(x.form ? { form: x.form } : {}), resumo: x.resumo, ok: !!r.ok, texto: r.texto || '', feito: x.feito, enviado: new Date().toISOString(),
         ...(!r.ok && x.rasc ? { rasc: x.rasc } : {}) });   // recusado: guarda o que foi digitado para corrigir e mandar de novo
       if (r.ok) gravou++; else recusou++;
     }
@@ -82,12 +82,13 @@ async function enviarFila(manual = false) {
 }
 setInterval(() => { if (nFila() && navigator.onLine) enviarFila(); }, 60000);
 
-function confirmarLancamento(tipo, dados, resumo) {
+// envio: tipo que vai para o sistema quando é outro que o da tela (ex.: o D0 da 2ª IATF manda "dgd0", app 2.25)
+function confirmarLancamento(tipo, dados, resumo, envio = tipo) {
   const uid = novoUid(), feito = new Date().toISOString();
   const l = fila();
   const r = rasc(tipo);
   delete r.revisar;
-  l.push({ uid, tipo, resumo, feito, dados: { uid, tipo, feito, ...dados }, rasc: r });
+  l.push({ uid, tipo: envio, resumo, feito, dados: { uid, tipo: envio, feito, ...dados }, rasc: r, ...(envio !== tipo ? { form: tipo } : {}) });
   guardarFila(l);
   limparRascunho(tipo);
   location.hash = '#lancar';
@@ -531,9 +532,9 @@ document.addEventListener('click', (ev) => {
   if (acao === 'l-reabrir') {   // recusado: volta para a tela com o que tinha sido digitado
     const env = enviados(), x = env.find((y) => y.uid === b.dataset.uid);
     if (!x || !x.rasc) return;
-    guardarRasc(x.tipo, x.rasc);
+    guardarRasc(x.form || x.tipo, x.rasc);
     delete x.rasc; guardarEnviados(env);
-    location.hash = `#lancar/${x.tipo}`;
+    location.hash = `#lancar/${x.form || x.tipo}`;
     return;
   }
   if (acao === 'l-dia') return mexer((r) => { r.data = v; });
@@ -578,7 +579,7 @@ document.addEventListener('click', (ev) => {
     const tipo = tipoAtual();
     const r = rasc(tipo);
     const m = montar(tipo, r);
-    if (m) confirmarLancamento(tipo, m.dados, m.resumo);
+    if (m) confirmarLancamento(tipo, m.dados, m.resumo, m.tipo || tipo);
   }
 });
 
@@ -650,6 +651,9 @@ function pendentesDoAnimal(a) {
     }
     if (x.tipo === 'd0') for (const it of d.itens || []) {
       if (it.a === a.id) l.push({ d: d.data, t: `D0 · ${(d.novo || {}).nome || (S.idx.prot.get(d.prot) || {}).nome || 'protocolo'}${it.us === 'cheia' ? ' · cheia, fora da IATF' : ` · ${(it.m || []).length} etapa(s)`}${typeof it.ecc === 'number' ? ` · ECC ${numBR(it.ecc, 2)}` : ''}` });
+    }
+    if (x.tipo === 'dgd0') for (const it of d.itens || []) {
+      if (it.a === a.id) l.push({ d: d.data, t: `DG${it.r ? ` · ${it.r === 'p' ? 'prenha' : 'vazia'}` : ''}${it.destino ? ` → ${DESTINO_TXT[it.destino]}` : ''}${typeof it.ecc === 'number' ? ` · ECC ${numBR(it.ecc, 2)}` : ''}` });
     }
     if (x.tipo === 'dg') for (const it of d.itens || []) {
       if (it.a === a.id) l.push({ d: d.data, t: `Diagnóstico de gestação · ${it.r === 'p' ? 'prenha' : 'vazia'}` });
