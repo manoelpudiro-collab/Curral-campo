@@ -99,11 +99,23 @@ function nfItem(n) {
       ${n.status !== 'lancada' && (nfFora(n) || n.da_fazenda !== 'sim') ? `<button class="btn${nfParece(n) ? '' : ' sec'}" data-acao="nf-marcar" data-id="${n.id}" data-valor="fazenda">É da fazenda</button>` : ''}
       ${n.status === 'nova' ? `<button class="btn sec" data-acao="nf-marcar" data-id="${n.id}" data-valor="ignorada">Não é da fazenda</button>` : ''}
     </div>` : '';
+  if (largo()) return nfLinhaLarga(n, sit, aberta, detalhe);
   return `<button class="item nf-item" data-acao="nf-abrir" data-id="${n.id}" aria-expanded="${aberta}">
       <span><span class="item-n">${esc((n.emitente_nome || 'emitente sem nome').slice(0, 42))}</span>
       <span class="item-m">${esc(dt((n.data_emissao || '').slice(0, 10)))} · ${n.valor !== null && n.valor !== undefined ? esc(brl(n.valor)) : 'R$ —'}${n.tipo_nf === 0 ? ' · entrada' : ''}</span></span>
       ${sit}${I.seta}</button>${detalhe}`;
 }
+
+// computador: cada nota é uma linha da tabela (data, quem emitiu, número, valor, situação); o detalhe abre embaixo da linha
+const NF_COLS = [{ t: 'Data' }, { t: 'Emitente' }, { t: 'Nº' }, { t: 'Valor', cl: 'n' }, { t: 'Situação' }];
+function nfLinhaLarga(n, sit, aberta, detalhe) {
+  return { cl: `nf-linha-l${aberta ? ' aberta' : ''}`, attrs: ` data-acao="nf-abrir" data-id="${n.id}" aria-expanded="${aberta}" tabindex="0"`,
+    c: [esc(dt((n.data_emissao || '').slice(0, 10))),
+      `<b>${esc(n.emitente_nome || 'emitente sem nome')}</b>${n.emitente_cidade || n.natureza ? `<small>${esc([n.emitente_cidade, n.natureza].filter(Boolean).join(' · '))}</small>` : ''}`,
+      esc(n.numero || ''), `${n.valor !== null && n.valor !== undefined ? `<b>${esc(brl(n.valor))}</b>` : 'R$ —'}${n.tipo_nf === 0 ? '<small>entrada</small>' : ''}`, sit],
+    depois: aberta ? `<tr class="nf-det-l"><td colspan="${NF_COLS.length}">${detalhe}</td></tr>` : '' };
+}
+const nfLista = (l) => (largo() ? tabelaHTML(NF_COLS, l.map(nfItem)) : `<div class="lista">${l.map(nfItem).join('')}</div>`);
 
 function telaNotas() {
   if (navigator.onLine) setTimeout(() => nfCarregar(), 0);
@@ -141,9 +153,9 @@ function telaNotas() {
     `<button class="chip" data-acao="nf-mes" data-valor="${esc(m)}" aria-pressed="${m === NF.mes}">${esc(nfMesCurto(m))}${todas.some((n) => nfMes(n) === m && nfParece(n)) ? ' ⚠️' : ''}</button>`).join('')}</div>` : '';
   const lista = c ? `${chipsMes}<div class="bloco-h"><p class="h2">${esc(nfNomeMes(NF.mes).replace(/^./, (x) => x.toUpperCase()))} (${principais.length})</p>${daFazenda.length ? `<span class="nota">${daFazenda.length} da fazenda · ${esc(brl(total))}</span>` : ''}</div>
     ${parece.length ? `<div class="dica nf-parece"><b>⚠️ ${parece.length} ${parece.length === 1 ? 'nota sem a inscrição da fazenda parece' : 'notas sem a inscrição da fazenda parecem'} ser da fazenda</b><span>Abra e diga se é ou não é.</span></div>` : ''}
-    ${principais.length ? `<div class="lista">${principais.map(nfItem).join('')}</div>` : '<p class="vazio">Nenhuma nota ainda.</p>'}
+    ${principais.length ? nfLista(principais) : '<p class="vazio">Nenhuma nota ainda.</p>'}
     ${fora.length ? `<button class="btn sec" data-acao="nf-ver-fora">${NF.verFora ? 'Esconder' : 'Ver'} ${fora.length === 1 ? 'a nota' : `as ${fora.length} notas`} fora da fazenda (sem a inscrição)</button>
-      ${NF.verFora ? `<div class="lista">${fora.map(nfItem).join('')}</div>` : ''}` : ''}` : '';
+      ${NF.verFora ? nfLista(fora) : ''}` : ''}` : '';
   return `<section class="pagina">
     <button class="voltar" data-acao="voltar">${I.voltar}Voltar</button>
     <h1 class="h1">Notas fiscais</h1>

@@ -540,3 +540,99 @@ button { font: inherit; color: inherit; }
 .opcao.opcao-atrasada { border-color: color-mix(in srgb, var(--atencao) 60%, var(--linha)); }
 .curral-outro-dia { display: grid; gap: 8px; padding: 10px 12px; border: 1.5px solid color-mix(in srgb, var(--atencao) 60%, var(--linha)); border-radius: 12px; }
 .curral-outro-dia p { margin: 0; }
+
+/* ================================================================ computador (06/12): mesmo app, tela de 1000 px ou mais.
+   No celular nada muda: as caixas do Início não fazem nada (display: contents), o menu do lado não aparece e as tabelas só são feitas em tela larga. */
+.ini-cols, .ini-col { display: contents; }
+.menu-lado { display: none; }
+
+/* tabelas largas (rebanho, notas, finanças) */
+.tabela-caixa { background: var(--cartao); border: 1px solid var(--linha); border-radius: var(--raio); overflow: hidden; overflow: clip; }
+.tabela { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.tabela th { position: sticky; top: var(--topo-h, 0px); z-index: 3; background: var(--cartao2); color: var(--apagado); text-align: left;
+  font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 10px 14px; white-space: nowrap; border-bottom: 1px solid var(--linha); }
+.tabela td { padding: 9px 14px; border-top: 1px solid var(--linha); vertical-align: middle; }
+.tabela tbody tr:first-child td { border-top: 0; }
+.tabela td small { display: block; font-size: 12px; color: var(--apagado); font-weight: 500; }
+.tabela .n { text-align: right; white-space: nowrap; }
+.tabela .forte { font-size: 16.5px; font-weight: 800; }
+.tabela b { font-weight: 650; }
+.tabela tr[data-ir], .tabela tr[data-acao] { cursor: pointer; }
+.tabela tbody tr[data-ir]:hover td, .tabela tbody tr[data-acao]:hover td { background: color-mix(in srgb, var(--acento) 10%, transparent); }
+.tabela tr:focus-visible { outline: 2px solid var(--acento); outline-offset: -2px; }
+.tabela tr.fora td { color: var(--apagado); }
+.tabela tr.aberta td { background: color-mix(in srgb, var(--acento) 12%, transparent); }
+.tabela tr.nf-det-l > td { padding: 0; background: var(--cartao2); }
+.tabela tr.nf-det-l .nf-det { border-top: 0; padding: 12px 18px 16px; max-width: 900px; }
+.tabela tr.nf-det-l .btn { width: auto; align-self: flex-start; padding: 11px 18px; font-size: 15px; }
+.ordem { border: 0; background: none; padding: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 4px; }
+.ordem:hover, .ordem.at { color: var(--texto); }
+.ordem i { font-style: normal; font-size: 10px; color: var(--acento); }
+.bloco .tabela-caixa { border-radius: 12px; }
+.bloco .tabela th { position: static; }
+
+@media (min-width: 1000px) {
+  :root { --menu-l: 236px; --topo-h: 60px; }
+  .app.largo { max-width: none; margin: 0; padding: 0 0 48px var(--menu-l); }
+  .app.largo .abas { display: none; }
+  .app.largo .topo { margin-left: calc(-1 * var(--menu-l)); height: var(--topo-h); padding: 0 24px 0 18px; }
+
+  /* menu fixo do lado */
+  .app.largo .menu-lado { display: flex; flex-direction: column; gap: 2px; position: fixed; z-index: 15; top: var(--topo-h); left: 0; bottom: 0;
+    width: var(--menu-l); overflow-y: auto; padding: 14px 12px 24px; background: var(--cartao); border-right: 1px solid var(--linha); scrollbar-width: thin; }
+  .menu-i { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 12px; border: 0; border-radius: 10px; background: transparent;
+    color: var(--texto); font-size: 15px; font-weight: 600; text-align: left; cursor: pointer; }
+  .menu-i svg { width: 20px; height: 20px; flex: none; color: var(--apagado); }
+  .menu-i:hover { background: var(--cartao2); }
+  .menu-i[aria-current="page"] { background: color-mix(in srgb, var(--acento) 24%, var(--cartao)); box-shadow: inset 3px 0 0 var(--acento); }
+  .menu-i[aria-current="page"] svg { color: var(--acento); }
+  .menu-t { margin: 16px 12px 4px; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--apagado); }
+
+  /* página: no meio, numa coluna (lançar, Mais); larga (tabelas e mapa); em colunas (painéis lado a lado) */
+  .app.largo .pagina { max-width: 880px; margin: 0 auto; padding: 24px 32px 32px; gap: 16px; }
+  .app.largo.cheia .pagina, .app.largo.colunas .pagina { max-width: 1640px; }
+  .app.largo .chips { flex-wrap: wrap; overflow: visible; }
+  .app.largo .secoes { position: static; padding: 0; }
+  .app.largo .kpis { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .app.largo .grade { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+  .app.largo .botoes { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .app.largo .numeros { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+  .app.largo .campo-busca { max-width: 760px; }
+  .app.largo.colunas .pagina { display: block; columns: 400px 3; column-gap: 18px; }
+  .app.largo.colunas .pagina > * { column-span: all; margin: 0 0 16px; }
+  .app.largo.colunas .pagina > .bloco, .app.largo.colunas .pagina > .agenda-dia { column-span: none; break-inside: avoid; }
+  .app.largo.colunas .pagina > .bloco-tab, .app.largo.colunas .pagina > .bloco-mapa { column-span: all; }
+  .app.largo.colunas .pagina > .voltar { display: flex; width: max-content; }
+  .app.largo.colunas .pagina > button:not(.voltar) { display: block; }
+
+  /* Início: faixa como cartão; gestão à esquerda, atalhos e manejos à direita */
+  .app.largo .faixa { margin: 0; border-radius: 18px; padding: 20px 26px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 460px);
+    column-gap: 24px; align-items: center; }
+  .app.largo .faixa > :not(.busca-faixa) { grid-column: 1; }
+  .app.largo .faixa .busca-faixa { grid-column: 2; grid-row: 1 / span 2; margin: 0; }
+  .app.largo .ini-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .app.largo .ini-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .app.largo .ini-col .botao { min-height: 96px; }
+
+  /* mapa grande: na tela do mapa ocupa a altura da janela; no painel Campo fica à esquerda, com a lista dos pastos à direita */
+  .app.largo .mapa-caixa { max-height: calc(100vh - var(--topo-h) - 150px); }
+  .app.largo .mapa.grande:not(.z2):not(.z3):not(.z4) { height: calc(100vh - var(--topo-h) - 150px); }
+  .app.largo .bloco-mapa { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); grid-template-rows: auto auto auto 1fr;
+    column-gap: 22px; row-gap: 10px; align-items: start; }
+  .app.largo .bloco-mapa > .bloco-h { grid-column: 1 / -1; }
+  .app.largo .bloco-mapa > :not(.bloco-h):not(.lista) { grid-column: 1; }
+  .app.largo .bloco-mapa > .lista { grid-column: 2; grid-row: 2 / span 3; max-height: 78vh; overflow-y: auto; }
+  .app.largo .bloco-mapa > svg.mapa { max-height: 74vh; }
+  .app.largo .bloco-mapa > .btn { width: auto; justify-self: start; padding: 12px 20px; font-size: 15.5px; }
+
+  /* janelas no meio da tela; aviso embaixo, sem a barra de abas */
+  .fundo { align-items: center; }
+  .janela { border-radius: 20px; max-width: 560px; padding-bottom: 18px; box-shadow: 0 20px 60px rgba(0, 0, 0, .45); }
+  .aviso { bottom: 28px; }
+}
+@media (min-width: 1000px) and (hover: hover) {
+  .app.largo .item:not(.item-fixo):hover, .app.largo .botao:not(.breve):hover, .app.largo .cartao:hover { background: var(--cartao2); }
+  .app.largo .chip:hover { border-color: var(--acento); }
+  .app.largo .link:hover { text-decoration-thickness: 2px; }
+}

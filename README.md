@@ -1,6 +1,7 @@
 # Curral Digital — app de campo
 
 App para o celular (fica na tela de início) com a ficha de cada animal das fazendas MD e 3C.
+No computador é o mesmo app, no mesmo endereço: com a janela larga (1000 px ou mais) ganha menu do lado, painéis lado a lado, tabelas largas e mapa grande.
 Funciona **sem internet**: guarda no celular uma cópia do rebanho e atualiza sozinho quando pega sinal.
 
 - Entrada: no Telegram, mande `/app` ao bot do Curral Digital e digite o código de 6 dígitos.

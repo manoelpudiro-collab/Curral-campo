@@ -93,7 +93,8 @@ function telaBezerros() {
     const m = a.mae ? S.idx.porId.get(a.mae) : null;
     return [bzSexo(a) === 'M' ? 'Macho' : 'Fêmea', `nasceu ${dt(a.nasc)}`, m ? `mãe ${m.n}` : null, juntas ? faz(a.f).codigo : null].filter(Boolean).join(' · ');
   };
-  const lista = ord.length ? bloco(`Os ${bzPl(ord.length, 'animal', 'animais')}`, quais, `<div class="lista">${ord.map((a) => itemAnimal(a, extra(a))).join('')}</div>`) : '';
+  const lista = ord.length ? bloco(`Os ${bzPl(ord.length, 'animal', 'animais')}`, quais,
+    largo() ? tabelaAnimais(ord, 'bezerros_mes') : `<div class="lista">${ord.map((a) => itemAnimal(a, extra(a))).join('')}</div>`, 'bloco-tab') : '';
 
   return `<section class="pagina"><button class="voltar" data-acao="voltar">${I.voltar}Voltar</button>
     <h1 class="h1">Bezerros mês a mês</h1>

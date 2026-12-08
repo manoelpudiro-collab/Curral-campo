@@ -152,6 +152,7 @@ function pontosPorLote(linhas) {
   o += `<text x="${ini}" y="${h - 2}" class="rot">${esc(F.kg(lo))}</text><text x="${fim}" y="${h - 2}" class="rot" text-anchor="end">${esc(F.kg(hi))}</text>`;
   return `<svg viewBox="0 0 ${W} ${h}" class="grafico">${o}</svg>`;
 }
+const tabelaOuVazio = (cols, linhas, vazio) => (linhas.length ? tabelaHTML(cols, linhas) : `<p class="vazio">${esc(vazio)}</p>`);
 function linhasLista(rows, vazio) {
   if (!rows.length) return `<p class="vazio">${esc(vazio)}</p>`;
   return `<div class="lista">${rows.map((r) => {
@@ -159,7 +160,7 @@ function linhasLista(rows, vazio) {
     return r.ir ? `<button class="item" data-ir="${esc(r.ir)}">${conteudo}${I.seta}</button>` : `<div class="item item-fixo">${conteudo}<span></span></div>`;
   }).join('')}</div>`;
 }
-const bloco = (titulo, sub, corpo) => `<div class="bloco"><div class="bloco-h"><h2 class="h2">${esc(titulo)}</h2>${sub ? `<span class="nota">${esc(sub)}</span>` : ''}</div>${corpo}</div>`;
+const bloco = (titulo, sub, corpo, cls) => `<div class="bloco${cls ? ` ${cls}` : ''}"><div class="bloco-h"><h2 class="h2">${esc(titulo)}</h2>${sub ? `<span class="nota">${esc(sub)}</span>` : ''}</div>${corpo}</div>`;
 const meses12 = () => (P('nascimentos_mes').length ? P('nascimentos_mes').map((r) => r.mes) : P('financeiro_mes').map((r) => r.mes));
 
 // ------------------------------------------------------------------ abas
@@ -200,6 +201,7 @@ function telaInicio() {
     <div class="faixa"><h1>Fazendas MD e 3C</h1><p>${esc((S.usuario && S.usuario.nome) || '')} · ${esc(F.int(r.cabecas))} cabeças</p>
       <button class="busca-faixa" data-ir="#buscar">${I.busca}<span>Buscar animal pelo número</span></button></div>
     ${Number(r.pendencias) > 0 ? `<div class="dica"><b>${esc(F.int(r.pendencias))} recado(s) do bot esperando conferência</b><span>Peça ao Claude: “confere as pendências do bot”.</span></div>` : ''}
+    <div class="ini-cols"><div class="ini-col">
     <h2 class="titulo-secao">Sua gestão</h2>
     <div class="bloco"><div class="aneis">${anel('Prenhez', r.taxa_prenhez_pct == null ? null : Number(r.taxa_prenhez_pct), 'prenhez', neutroP)}${anel('Natalidade', r.natalidade_pct == null ? null : Number(r.natalidade_pct), 'natalidade', natInflada && 'acima do real')}${anel('Mortalidade', r.mortalidade_pct == null ? null : Number(r.mortalidade_pct), 'mortalidade')}</div>
       <p class="nota">Prenhez do último diagnóstico (${esc(F.int(r.prenhas_ultimo_dg))} de ${esc(F.int(r.diagnosticadas))}); natalidade e mortalidade dos últimos 12 meses.</p>
@@ -207,12 +209,14 @@ function telaInicio() {
     <div class="duas">${fazC('3C', 'Três Corações · 3C')}${fazC('MD', 'Fazenda MD')}</div>
     <div class="kpis">${kpi('Cabeças', F.int(r.cabecas), `${esc(F.int(r.matrizes))} matrizes · ${esc(F.int(r.novilhas))} novilhas · ${esc(F.int(r.bezerros))} bezerros`)}
       ${dono() ? kpi('Resultado do ano', F.brl(r.resultado_ano), `gastos ${esc(F.brl(r.gasto_ano))}`) : kpi('Nascimentos · 12 meses', F.int(r.nascimentos_12m), '')}</div>
+    </div><div class="ini-col">
     <h2 class="titulo-secao">Painéis</h2>
     <div class="botoes">${at.map(([ic, t, h], i) => `<button class="botao${i === at.length - 1 && at.length % 3 === 1 ? ' largo' : ''}" data-ir="${h}">${I[ic]}<span>${esc(t)}</span></button>`).join('')}</div>
     ${bloco('Próximos manejos', 'programados', `${linhasLista(P('agenda').slice(0, 4).map((a) => ({
       t: `${esc(NOME_ETAPA[a.etapa] || a.etapa)}${a.produto && a.produto !== 'IATF' ? ` · ${esc(a.produto)}` : ''}`,
       s: esc([a.fazenda, a.lote, a.n_animais ? `${a.n_animais} animais` : null].filter(Boolean).join(' · ')),
       v: `${esc(dtc(a.data))}<small>${esc(relativo(a.data))}</small>` })), 'Nenhum manejo programado.')}<button class="link" data-ir="#agenda">Ver a agenda completa</button>`)}
+    </div></div>
   </section>`;
 }
 function telaPainel(secao) {
@@ -504,10 +508,15 @@ function secFinanceiro() {
   const centros = [...new Set(P('custos_mes').map((x) => x.centro_custo))].sort((a, b) => corP('centro', a) - corP('centro', b));
   const porMes = colunas(ms.map(mesCurto), centros.map((c) => ({ nome: NOME_CENTRO[c] || c, c: corP('centro', c),
     v: ms.map((m) => (P('custos_mes').find((x) => x.mes === m && x.centro_custo === c) || {}).valor || 0) })), { empilhar: true, fv: F.brl0 });
-  const cat = linhasLista(P('custo_categoria').map((c) => ({
+  const cat = largo() ? tabelaOuVazio([{ t: 'Categoria' }, { t: 'Fazenda' }, { t: 'Cabeças', cl: 'n' }, { t: 'Por cabeça', cl: 'n' }, { t: 'Total no ano', cl: 'n' }],
+    P('custo_categoria').map((c) => ({ c: [esc(NOME_CAT[c.categoria] || c.categoria), esc(c.fazenda), esc(F.int(c.cabecas)), esc(F.brl(c.por_cabeca)), `<b>${esc(F.brl(c.total))}</b>`] })),
+    'Nenhum custo por animal no ano.') : linhasLista(P('custo_categoria').map((c) => ({
     t: `${esc(NOME_CAT[c.categoria] || c.categoria)} <small>${esc(c.fazenda)}</small>`, s: esc(`${F.int(c.cabecas)} cab. · ${F.brl(c.por_cabeca)} por cabeça`), v: esc(F.brl(c.total)),
   })), 'Nenhum custo por animal no ano.');
-  const est = linhasLista(P('estoque').map((e) => ({
+  const est = largo() ? tabelaOuVazio([{ t: 'Produto' }, { t: 'Saldo', cl: 'n' }, { t: 'Validade' }, { t: 'Valor em estoque', cl: 'n' }],
+    P('estoque').map((e) => ({ c: [`${esc(e.nome)}${e.alerta ? ` <span class="selo s-vazia">${esc(e.alerta)}</span>` : ''}`, esc(`${F.dec(e.saldo, 2)} ${e.unidade || ''}`.trim()),
+      esc(e.validade ? dt(e.validade) : ''), `<b>${esc(F.brl(e.valor_em_estoque))}</b>` ] })),
+    'Nenhum produto com movimento.') : linhasLista(P('estoque').map((e) => ({
     t: `${esc(e.nome)}${e.alerta ? ` <span class="selo s-vazia">${esc(e.alerta)}</span>` : ''}`,
     s: esc([`saldo ${F.dec(e.saldo, 2)} ${e.unidade || ''}`, e.validade ? `validade ${dt(e.validade)}` : null].filter(Boolean).join(' · ')),
     v: esc(F.brl(e.valor_em_estoque)),
@@ -517,8 +526,8 @@ function secFinanceiro() {
     ${bloco('Receitas e despesas por mês', 'últimos 12 meses', `${legenda([{ rot: 'Receitas', c: corP('fin', 'receitas') }, { rot: 'Despesas', c: corP('fin', 'despesas') }])}${fluxo}`)}
     ${bloco('Gasto do ano por centro de custo', '', centro)}
     ${bloco('Gasto por mês', 'por centro de custo', `${legenda(centros.map((c) => ({ rot: NOME_CENTRO[c] || c, c: corP('centro', c) })))}${porMes}`)}
-    ${bloco('Custo por categoria', 'ano, só animais com custo', cat)}
-    ${bloco('Estoque de produtos', 'compras menos o que foi usado', est)}
+    ${bloco('Custo por categoria', 'ano, só animais com custo', cat, 'bloco-tab')}
+    ${bloco('Estoque de produtos', 'compras menos o que foi usado', est, 'bloco-tab')}
     <p class="nota">Para saber o lucro de verdade: receitas menos todas as despesas (inclusive salários, diesel e energia), mais o quanto o rebanho valorizou no período.</p>`;
 }
 
@@ -551,7 +560,7 @@ function blocosPastos(soDaFazendaEscolhida) {
         s: esc([p.ha ? `${F.dec(p.ha, 2)} ha` : null, p.capim, st.ocupado ? `${st.lotes.join(', ')}${st.junto ? ' (usa junto com outro pasto)' : ''}` : 'sem gado'].filter(Boolean).join(' · ')),
         v: st.ocupado ? `${esc(F.int(st.dias))} dias<small>ocupado desde ${esc(dtc(st.desde))}</small>` : st.descanso != null ? `${esc(F.int(st.descanso))} dias<small>de descanso</small>` : '<small>sem registro</small>',
       };
-    }), '')}`);
+    }), '')}`, mapa ? 'bloco-mapa' : '');
   }).join('');
 }
 

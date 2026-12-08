@@ -4,7 +4,7 @@
 'use strict';
 
 const API = 'https://cstwrcymyfqyrjekhcie.supabase.co/functions/v1/app-campo';
-const VERSAO_APP = '2.24 · 07/12/2026';
+const VERSAO_APP = '2.25 · 08/12/2026';
 const CH = { chave: 'cd.chave', copia: 'cd.copia', usuario: 'cd.usuario', quando: 'cd.atualizado', recentes: 'cd.recentes', fazenda: 'cd.fazenda' };
 const ATUALIZAR_APOS_MIN = 10;
 
@@ -114,6 +114,10 @@ const S = {
 };
 const dono = () => (S.usuario && S.usuario.papel) === 'dono';
 const instalado = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// computador (pedido de 06/12): o mesmo app, no mesmo endereço; em tela larga ganha menu fixo do lado, painéis lado a lado,
+// tabelas largas e mapa grande. No celular nada muda (as telas só mudam quando a tela tem 1000 px ou mais).
+const TELA_LARGA = window.matchMedia('(min-width: 1000px)');
+const largo = () => TELA_LARGA.matches;
 
 function indexar(c) {
   const porId = new Map(), filhos = new Map(), eventos = new Map(), aplic = new Map();
@@ -288,6 +292,84 @@ function abas(atual) {
   </div></nav>`;
 }
 
+// menu fixo do lado (só no computador): os mesmos caminhos da barra de baixo e dos atalhos do Início
+function chaveMenu(r) {
+  if (r.nome === 'painel') return r.arg ? `#painel/${r.arg === 'geral-lanc' ? 'geral' : r.arg}` : '#painel';
+  if (r.nome === 'inicio') return '#painel';
+  if (r.nome === 'lista') return r.arg === 'todos' ? '#lista/todos' : '#listas';
+  if (r.nome === 'mapa') return dono() ? '#painel/campo' : '#pastos';
+  if (r.nome === 'animal') return '#buscar';
+  return `#${r.nome}`;
+}
+function menuLado(r) {
+  const atual = chaveMenu(r);
+  const i = (h, t, ic) => `<button class="menu-i" data-ir="${h}"${h === atual ? ' aria-current="page"' : ''}>${I[ic]}<span>${esc(t)}</span></button>`;
+  const t = (x) => `<p class="menu-t">${esc(x)}</p>`;
+  const comum = i('#painel', 'Início', 'inicio') + i('#buscar', 'Buscar animal', 'busca') + i('#lista/todos', 'Rebanho inteiro', 'rebanho') + i('#listas', 'Listas', 'listas');
+  if (!dono()) return `<nav class="menu-lado" aria-label="Menu">${comum}${i('#pastos', 'Mapa e pastos', 'pasto')}${i('#agenda', 'Agenda', 'agenda')}${i('#mais', 'Mais', 'mais')}</nav>`;
+  return `<nav class="menu-lado" aria-label="Menu">${comum}${i('#lancar', 'Manejo', 'manejo')}${i('#agenda', 'Agenda', 'agenda')}
+    ${t('Painéis')}${i('#painel/geral', 'Geral', 'hist')}${i('#painel/rebanho', 'Rebanho', 'rebanho')}${i('#painel/reproducao', 'Reprodução', 'repro')}
+    ${i('#painel/desempenho', 'Desempenho', 'peso')}${i('#painel/sanidade', 'Sanidade e estoque', 'saude')}${i('#painel/financeiro', 'Finanças', 'dinheiro')}
+    ${i('#painel/campo', 'Mapa e pastos', 'pasto')}
+    ${t('Mais')}${i('#bezerros', 'Bezerros por mês', 'bezerro')}${i('#relatorio', 'Relatórios em PDF', 'pdf')}${i('#notas', 'Notas fiscais', 'dinheiro')}
+    ${i('#mais', 'Conta e aparelho', 'mais')}</nav>`;
+}
+
+// tabela larga (computador): cols = [{ t, cl, k }], linhas = [{ c: [html das células], ir, attrs, cl, depois }].
+// Com ordenar, o cabeçalho vira botão (ordem guardada em S.tab).
+function tabelaHTML(cols, linhas, ordenar) {
+  const cl = (c) => (c && c.cl ? ` class="${c.cl}"` : '');
+  const cab = cols.map((c) => {
+    if (!ordenar || !c.k) return `<th${cl(c)} scope="col">${esc(c.t)}</th>`;
+    const at = S.tab.col === c.k;
+    return `<th${cl(c)} scope="col" aria-sort="${at ? (S.tab.desc ? 'descending' : 'ascending') : 'none'}"><button class="ordem${at ? ' at' : ''}" data-acao="tab-ordem" data-valor="${esc(c.k)}">${esc(c.t)}<i>${at ? (S.tab.desc ? '▼' : '▲') : ''}</i></button></th>`;
+  }).join('');
+  const corpo = linhas.map((l) => `<tr${l.ir ? ` data-ir="${esc(l.ir)}" tabindex="0"` : ''}${l.cl ? ` class="${l.cl}"` : ''}${l.attrs || ''}>${l.c.map((v, i) => `<td${cl(cols[i])}>${v}</td>`).join('')}</tr>${l.depois || ''}`).join('');
+  return `<div class="tabela-caixa"><table class="tabela"><thead><tr>${cab}</tr></thead><tbody>${corpo}</tbody></table></div>`;
+}
+S.tab = { col: '', desc: false, de: '' };
+// colunas da tabela de animais: v = o que aparece, o = valor para ordenar (vazio fica sempre no fim)
+const COLS_ANIMAL = {
+  n: { t: 'Número', v: (a) => `<b class="forte">${esc(a.n)}</b>${a.b && a.b !== a.n ? `<small>brinco ${esc(a.b)}</small>` : ''}`, o: (a) => a.n },
+  c: { t: 'Categoria', v: (a) => esc(NOME_CAT[a.c] || a.c || ''), o: (a) => NOME_CAT[a.c] || a.c },
+  f: { t: 'Fazenda', v: (a) => esc(faz(a.f).codigo), o: (a) => faz(a.f).codigo },
+  idade: { t: 'Idade', v: (a) => esc(idade(a.nasc) || ''), o: (a) => (a.nasc ? -Date.parse(a.nasc) : null) },
+  sit: { t: 'Situação', v: (a) => (a.st !== 'ativo' ? `<span class="selo s-${esc(a.st)}">${esc(NOME_ST[a.st] || a.st)}</span>` : seloSR(a.sr)),
+    o: (a) => (a.st !== 'ativo' ? NOME_ST[a.st] || a.st : NOME_SR[a.sr] || null) },
+  lote: { t: 'Lote', v: (a) => esc(lotesDo(a).map((l) => l.nome).join(', ')), o: (a) => lotesDo(a).map((l) => l.nome).join(', ') },
+  pasto: { t: 'Pasto', v: (a) => esc([...new Set(pastosDoAnimal(a))].map(nomePasto).join(', ')), o: (a) => [...new Set(pastosDoAnimal(a))].map(nomePasto).join(', ') },
+  peso: { t: 'Último peso', cl: 'n', v: (a) => { const p = pesos(a).pop(); return p ? `${esc(kg(p.p))}<small>${esc(dtc(p.d))}</small>` : ''; }, o: (a) => { const p = pesos(a).pop(); return p ? Number(p.p) : null; } },
+  dg: { t: 'Último DG', v: (a) => { const d = ultimoDG(a); return d ? esc(dt(d.d)) : ''; }, o: (a) => { const d = ultimoDG(a); return d ? d.d : null; } },
+  parto: { t: 'Parto previsto', v: (a) => { const p = S.idx.partos.get(a.n); return p ? `${esc(dt(p.prev))}<small>${esc(relativo(p.prev))}</small>` : ''; }, o: (a) => (S.idx.partos.get(a.n) || {}).prev || null },
+  mae: { t: 'Mãe', v: (a) => { const m = a.mae ? S.idx.porId.get(a.mae) : null; return m ? esc(m.n) : ''; }, o: (a) => { const m = a.mae ? S.idx.porId.get(a.mae) : null; return m ? m.n : null; } },
+  prox: { t: 'Próximo manejo', v: (a) => { const p = proximaEtapa(a); return p ? `${esc(NOME_ETAPA[p.m.etapa] || p.m.etapa)}<small>${esc(dtc(p.data))} · ${esc(relativo(p.data))}</small>` : ''; },
+    o: (a) => { const p = proximaEtapa(a); return p ? p.data : null; } },
+};
+const EXTRA_LISTA = { prenhas: ['dg', 'prox'], partos: ['parto'], bezerros: ['mae'], bezerros_mes: ['mae'] };
+function compararValores(x, y) {
+  const vx = x === '' || x === undefined ? null : x, vy = y === '' || y === undefined ? null : y;
+  if (vx === null || vy === null) return vx === vy ? 0 : vx === null ? 1 : -1;
+  return typeof vx === 'number' && typeof vy === 'number' ? vx - vy : String(vx).localeCompare(String(vy), 'pt-BR', { numeric: true });
+}
+// tabela do rebanho no computador: as colunas sem nenhum dado somem; clique no cabeçalho ordena; clique na linha abre a ficha
+function tabelaAnimais(lista, de) {
+  if (S.tab.de !== de) S.tab = { col: '', desc: false, de };
+  const ks = ['n', 'c', 'f', 'idade', 'sit', 'lote', 'pasto', 'peso', ...(EXTRA_LISTA[de] || ['prox'])];
+  let linhas = lista.map((a) => ({ a, c: ks.map((k) => COLS_ANIMAL[k].v(a) || '') }));
+  const usadas = ks.map((k, i) => k === 'n' || linhas.some((l) => l.c[i]));
+  if (S.tab.col && ks.includes(S.tab.col)) {
+    const C = COLS_ANIMAL[S.tab.col];
+    const chave = new Map(lista.map((a) => [a, C.o(a)]));
+    linhas = linhas.slice().sort((p, q) => {
+      const vp = chave.get(p.a), vq = chave.get(q.a);
+      if (vp === null || vp === undefined || vp === '' || vq === null || vq === undefined || vq === '') return compararValores(vp, vq);
+      return (S.tab.desc ? -1 : 1) * compararValores(vp, vq);
+    });
+  }
+  const cols = ks.map((k) => ({ ...COLS_ANIMAL[k], k })).filter((c, i) => usadas[i]);
+  return tabelaHTML(cols, linhas.map((l) => ({ ir: `#animal/${l.a.id}`, cl: l.a.st !== 'ativo' ? 'fora' : '', c: l.c.filter((x, i) => usadas[i]) })), true);
+}
+
 function chipsFazenda() {
   const ops = [['todas', 'Todas'], ...S.dados.fazendas.map((f) => [f.codigo, f.codigo])];
   return `<div class="chips" role="group" aria-label="Fazenda">${ops.map(([v, r]) =>
@@ -333,9 +415,10 @@ function resultados() {
   }
   const r = buscar(S.q);
   if (!r.length) return `<p class="vazio">Nenhum animal com “${esc(S.q)}”${S.fazenda !== 'todas' ? ` na ${esc(S.fazenda)}` : ''}.</p>`;
-  const mostrar = r.slice(0, 60);
-  return `<p class="nota">${r.length === 1 ? '1 animal' : `${r.length} animais`}${r.length > 60 ? ' (mostrando 60)' : ''}</p>
-    <div class="lista">${mostrar.map((a) => itemAnimal(a)).join('')}</div>`;
+  const max = largo() ? 300 : 60;
+  const mostrar = r.slice(0, max);
+  return `<p class="nota">${r.length === 1 ? '1 animal' : `${r.length} animais`}${r.length > max ? ` (mostrando ${max})` : ''}</p>
+    ${largo() ? tabelaAnimais(mostrar, 'busca') : `<div class="lista">${mostrar.map((a) => itemAnimal(a)).join('')}</div>`}`;
 }
 
 function telaAnimal(id) {
@@ -786,7 +869,7 @@ function telaLista(id) {
   return `<section class="pagina"><button class="voltar" data-ir="#listas">${I.voltar}Listas</button>
     <h1 class="h1">${esc(L.t)}</h1>${chipsFazenda()}${id === 'bezerros' && dono() ? BOTAO_BEZERROS : ''}${chipsFiltros(base)}
     ${r.length ? `<p class="nota">${filtrando ? `${r.length} de ${base.length} animais` : r.length === 1 ? '1 animal' : `${r.length} animais`}${filtrando ? ' · <button class="link" data-acao="limpar-filtros">limpar filtros</button>' : ''}</p>
-      <div class="lista">${r.map((a) => itemAnimal(a, L.x ? L.x(a) : resumo(a))).join('')}</div>`
+      ${largo() ? tabelaAnimais(r, id) : `<div class="lista">${r.map((a) => itemAnimal(a, L.x ? L.x(a) : resumo(a))).join('')}</div>`}`
       : `<p class="vazio">Nenhum animal nesta lista${filtrando ? ' com esses filtros' : ''}.</p>${filtrando ? '<button class="btn sec" data-acao="limpar-filtros">Limpar filtros</button>' : ''}`}</section>`;
 }
 
@@ -824,7 +907,8 @@ function telaMais() {
       <dt>Espaço usado</dt><dd>${(tam / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} KB</dd>
       <dt>Instalado na tela de início</dt><dd>${instalado() ? 'sim' : 'não'}</dd>
     </dl></div>
-    ${instalado() ? '' : `<div class="dica"><b>Para funcionar sem internet</b><span>No Safari, toque em Compartilhar e depois em Adicionar à Tela de Início. Depois abra pelo ícone e entre de novo com um código.</span></div>`}
+    ${instalado() ? '' : largo() ? `<div class="dica"><b>No computador</b><span>O app já funciona sem internet neste navegador, no mesmo endereço. Para abrir como programa, no Chrome ou no Edge clique em Instalar (ícone na barra de endereço).</span></div>`
+      : `<div class="dica"><b>Para funcionar sem internet</b><span>No Safari, toque em Compartilhar e depois em Adicionar à Tela de Início. Depois abra pelo ícone e entre de novo com um código.</span></div>`}
     ${dono() ? `<button class="btn sec" data-ir="#relatorio">${I.pdf}Relatórios em PDF</button>
       <button class="btn sec" data-ir="#notas">${I.dinheiro}Notas fiscais (Receita)</button>` : ''}
     <button class="btn sec" data-acao="atualizar">Atualizar agora</button>
@@ -860,6 +944,7 @@ function desenharTopo() {
 
 function desenhar(mensagem) {
   const app = $('#app');
+  app.className = 'app'; delete app.dataset.tela; delete app.dataset.sub;
   if (!ler(CH.chave)) { app.innerHTML = telaEntrar(mensagem); return; }
   if (!S.dados) {
     app.innerHTML = `${topo()}<section class="pagina"><p class="vazio">${S.buscando ? 'Baixando a cópia do rebanho…'
@@ -873,11 +958,20 @@ function desenhar(mensagem) {
   try { abaGuardada = sessionStorage.getItem('cd.aba'); } catch { /* nada */ }
   const aba = r.nome === 'notas' ? 'mais' : r.nome === 'animal' || r.nome === 'relatorio' ? (abaGuardada || (r.nome === 'animal' ? 'buscar' : 'mais')) : r.nome === 'lista' || r.nome === 'listas' || r.nome === 'bezerros' ? 'buscar' : r.nome === 'mapa' || r.nome === 'inicio' || r.nome === 'pastos' ? 'painel' : telas[r.nome] ? r.nome : 'painel';
   if (r.nome !== 'animal' && r.nome !== 'relatorio') { try { sessionStorage.setItem('cd.aba', aba); } catch { /* nada */ } }
-  app.innerHTML = topo() + (telas[r.nome] || telas.painel)() + abas(aba);
+  const L = largo();
+  if (L) {
+    // colunas: painéis lado a lado; cheia: tabela ou mapa na largura toda; o resto (lançar, Mais) fica numa coluna só, no meio
+    const t = telas[r.nome] ? r.nome : 'painel', sub = telas[r.nome] ? r.arg || '' : '';
+    const jeito = (t === 'painel' && sub) || ['animal', 'agenda', 'notas', 'relatorio', 'bezerros'].includes(t) ? ' colunas'
+      : ['painel', 'buscar', 'lista', 'listas', 'mapa', 'pastos'].includes(t) ? ' cheia' : '';
+    app.className = `app largo${jeito}`; app.dataset.tela = t; app.dataset.sub = sub;
+  }
+  app.innerHTML = topo() + (telas[r.nome] || telas.painel)() + abas(aba) + (L ? menuLado(r) : '');
   pintarCartoes(app); pintarBarras(app);
   const secAtual = app.querySelector('.secoes [aria-pressed="true"]');
   if (secAtual) secAtual.parentElement.scrollLeft = Math.max(0, secAtual.offsetLeft - 16);
   if (r.nome !== 'buscar') window.scrollTo(0, 0);
+  else if (L && !S.q) { const q = $('#q'); if (q) q.focus({ preventScroll: true }); }   // no computador já dá para digitar o número
 }
 
 function marcarRecente(id) {
@@ -955,6 +1049,11 @@ document.addEventListener('click', (ev) => {
     const k = b.dataset.tipo, v = b.dataset.valor;
     S.filtro[k] = S.filtro[k] === v ? '' : v;
     const y = window.scrollY; desenhar(); window.scrollTo(0, y);
+  } else if (acao === 'tab-ordem') {
+    const k = b.dataset.valor;
+    S.tab.desc = S.tab.col === k ? !S.tab.desc : false; S.tab.col = k;
+    if (rota().nome === 'buscar') $('#resultados').innerHTML = resultados();
+    else { const y = window.scrollY; desenhar(); window.scrollTo(0, y); }
   } else if (acao === 'limpar-filtros') {
     S.filtro = FILTRO_VAZIO(); desenhar();
   } else if (acao === 'teclado') {
@@ -991,6 +1090,7 @@ document.addEventListener('input', (ev) => {
 });
 document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Enter') return;
+  if (ev.target.matches && ev.target.matches('tr[data-ir], tr[data-acao]')) { ev.target.click(); return; }
   if (ev.target.id === 'q') {
     const r = buscar(S.q);
     if (r.length === 1) location.hash = `#animal/${r[0].id}`; else ev.target.blur();
@@ -998,7 +1098,17 @@ document.addEventListener('keydown', (ev) => {
   if (ev.target.id === 'codigo') fazerEntrar();
 });
 
-window.addEventListener('hashchange', () => { $('.fundo')?.remove(); desenhar(); });
+// no computador, voltar da ficha para a tabela (rebanho, listas, painéis) volta para a mesma altura da tabela
+const ROLAGEM = new Map();
+window.addEventListener('hashchange', (ev) => {
+  const de = ev.oldURL ? new URL(ev.oldURL).hash : '';
+  if (largo()) ROLAGEM.set(de, window.scrollY);
+  $('.fundo')?.remove(); desenhar();
+  if (largo() && de.startsWith('#animal/') && ROLAGEM.has(location.hash)) window.scrollTo(0, ROLAGEM.get(location.hash));
+});
+// janela do computador passou de larga para estreita (ou o contrário): redesenha, menos no meio de um lançamento
+const mudouLargura = () => { if (ler(CH.chave) && S.dados && rota().nome !== 'lancar') desenhar(); };
+if (TELA_LARGA.addEventListener) TELA_LARGA.addEventListener('change', mudouLargura); else if (TELA_LARGA.addListener) TELA_LARGA.addListener(mudouLargura);
 window.addEventListener('online', () => { S.online = true; desenharTopo(); if (precisaAtualizar()) atualizar(); });
 window.addEventListener('offline', () => { S.online = false; desenharTopo(); });
 document.addEventListener('visibilitychange', () => {
