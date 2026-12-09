@@ -204,6 +204,7 @@ function telaLancar(tipo) {
 }
 function aplicarPre(tipo, r, pre) {
   r._pre = pre;
+  if (tipo === 'salario') { if (typeof preSalario === 'function') preSalario(r, pre); guardarRasc(tipo, r); return; }   // financeiro.js
   if (pre.startsWith('lote-')) r.lote = Number(pre.slice(5));
   else {
     const a = S.idx.porId.get(Number(pre));
@@ -478,6 +479,7 @@ const MONTAR = {
 };
 function revisao(tipo, r) {
   const m = montar(tipo, r);
+  if (!m) { delete r.revisar; guardarRasc(tipo, r); return (FORMS[tipo])(r); }
   return `${cabForm(tipo)}
     <div class="bloco revisao"><h2 class="h2">${I.ok}Confere antes de gravar</h2>
       <ul class="rev-linhas">${m.linhas.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>

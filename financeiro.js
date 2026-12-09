@@ -8,7 +8,7 @@
 'use strict';
 
 const ITENS_DESP = [
-  ['mao_de_obra', 'Mão de obra', 'salário, diária, encargos'],
+  ['mao_de_obra', 'Mão de obra', 'diária, encargos, empreita (o salário de quem está em Salários entra sozinho todo dia 1: não lance aqui)'],
   ['combustivel', 'Combustível', 'diesel, gasolina'],
   ['energia', 'Energia', 'luz, bomba d’água'],
   ['manutencao', 'Manutenção', 'cerca, curral, máquina'],
@@ -183,7 +183,7 @@ FORMS.despesa = function (r) {
       ${it ? `<p class="nota">${esc(it[2])}</p>` : ''}</div>
     <label class="campo"><span>Valor (R$)</span><input id="l-valor" class="num-grande" inputmode="decimal" autocomplete="off" value="${esc(r.valorTxt || '')}" placeholder="0,00"></label>
     <label class="campo"><span>${r.item === 'outra' ? 'O que foi a despesa' : 'Detalhe'}</span><input id="l-desc" maxlength="120" autocomplete="off" value="${esc(r.desc || '')}"
-      placeholder="${r.item === 'outra' ? 'obrigatório' : 'opcional (ex.: salário de novembro)'}"></label>
+      placeholder="${r.item === 'outra' ? 'obrigatório' : 'opcional (ex.: diária da vacinação)'}"></label>
     <div class="campo"><span>De qual fazenda</span><div class="chips">${S.dados.fazendas.map((x) => `<button class="chip" data-acao="l-faz" data-valor="${x.id}" aria-pressed="${fDesp(r) === x.id}">${esc(x.codigo)}</button>`).join('')}
       <button class="chip" data-acao="l-faz" data-valor="ambas" aria-pressed="${fDesp(r) === 'ambas'}">Nas duas</button></div>
       <p class="nota" id="l-divide">${esc(textoDivisao(r))}</p></div>
@@ -202,3 +202,204 @@ MONTAR.despesa = function (r) {
       f === 'ambas' ? textoDivisao(r) : `Fazenda: ${faz(f).codigo}`, `Data: ${dt(r.data)}`],
   };
 };
+
+// ------------------------------------------------------------------ salários (migração 046, pedido do produtor 09/12)
+// Entram sozinhos no Financeiro todo dia 1 (mão de obra) e chegam no aviso das 5h do Telegram com ↩️ Desfazer.
+// No painel Financeiro: quem ganha quanto, quanto entra no próximo dia 1 e os últimos meses. Em Manejo › Salários:
+// mudar o valor, pôr funcionário novo ou parar o de quem saiu (vale a partir do próximo salário; vai pela fila, como os
+// outros lançamentos, e tem Desfazer). Só o dono: a cópia do vaqueiro não leva salário.
+TIPOS_L.salario = { t: 'Salários', ic: 'dinheiro' };
+const SAL = () => (S.dados && S.dados.salarios) || null;
+const MESES_EXT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const mesExt = (iso) => { const [a, m] = String(iso || '').split('-'); return m ? `${MESES_EXT[Number(m) - 1]}/${a}` : ''; };
+const reaisCampo = (v) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const mesQueVem = () => { const [a, m] = hojeISO().split('-').map(Number); return m === 12 ? `${a + 1}-01-01` : `${a}-${String(m + 1).padStart(2, '0')}-01`; };
+const mesAntes = (iso) => { const [a, m] = iso.split('-').map(Number); return m === 1 ? `${a - 1}-12-01` : `${a}-${String(m - 1).padStart(2, '0')}-01`; };
+// mês em que a mudança passa a valer: o banco diz (vale = o de agora, se o salário dele ainda não entrou ou foi desfeito;
+// senão o que vem). Cópia de um mês que já passou: o mês que vem (o deste já entrou no dia 1). O banco confere de novo.
+const valeSal = () => { const s = SAL(); return s && s.vale && String(s.hoje || '').slice(0, 7) === hojeISO().slice(0, 7) ? s.vale : mesQueVem(); };
+const ultSal = () => mesAntes(valeSal());   // último salário de quem para
+// "Lançar os salários do mês" depois do Desfazer: some enquanto o pedido está na fila
+const refazerSal = () => { const s = SAL(); return s && s.refazer && String(s.hoje || '').slice(0, 7) === hojeISO().slice(0, 7)
+  && !fila().some((x) => x.tipo === 'salario' && x.dados && x.dados.acao === 'lancar_mes') ? s.refazer : null; };
+// o de agora (ainda não entrou ou foi desfeito) entra pelo botão "Lançar os salários de …"; o que vem entra sozinho
+const textoVale = (vem) => vem > hojeISO() ? `Vale a partir do salário de ${mesExt(vem)} (entra sozinho em ${dt(vem)}).`
+  : `Vale já para o salário de ${mesExt(vem)}, que ainda não entrou${refazerSal() ? ': depois toque em "Lançar os salários de ' + mesExt(vem) + '"' : ''}.`;
+function botaoRefazer() {
+  const z = refazerSal();
+  return z ? `<p class="nota aviso-nat"><b>Os salários de ${esc(mesExt(z.mes))} foram desfeitos e ainda não entraram de novo (faltam ${esc(F.brl(z.total))}).</b> Acerte o que precisar e toque no botão:</p>
+    <button class="btn" data-acao="sal-refazer">Lançar os salários de ${esc(mesExt(z.mes))}</button>` : '';
+}
+const valeNoMes = (x, mes) => x.desde <= mes && (!x.ate || x.ate >= mes);
+
+// uma pessoa pode ganhar nas duas fazendas (uma linha em cada)
+function pessoasSal() {
+  const s = SAL();
+  if (!s) return [];
+  const m = new Map();
+  for (const x of s.pessoas || []) {
+    const k = x.nome.toLowerCase();
+    if (!m.has(k)) m.set(k, { nome: x.nome, funcao: x.funcao || '', fs: [] });
+    const p = m.get(k);
+    p.fs.push(x);
+    if (x.funcao && !x.ate) p.funcao = x.funcao;
+  }
+  return [...m.values()].map((p) => {
+    const ativos = p.fs.filter((x) => !x.ate);
+    return { ...p, ativos, total: ativos.reduce((t, x) => t + Number(x.valor), 0) };
+  }).sort((a, b) => b.total - a.total || a.nome.localeCompare(b.nome));
+}
+const linhaSal = (p, fid) => p.fs.find((x) => x.f === fid && !x.ate) || p.fs.find((x) => x.f === fid) || null;
+
+function blocoSalarios() {
+  const s = SAL();
+  if (!s) return '';
+  const ps = pessoasSal();
+  const itens = ps.map((p) => {
+    const partes = p.fs.map((x) => `${faz(x.f).codigo} ${F.brl(x.valor)}${x.ate ? ` · sai (o último é o de ${mesExt(x.ate)})`
+      : x.desde > s.mes ? ` · começa em ${mesExt(x.desde)}` : ''}`).join(' · ');
+    return `<button class="item" data-ir="#lancar/salario/${encodeURIComponent(p.nome)}"><span>
+      <span class="item-t">${esc(p.nome)}${p.funcao ? ` <small>${esc(p.funcao)}</small>` : ''}</span>
+      <span class="item-m">${esc(partes)}</span></span><span class="item-v">${esc(p.ativos.length ? F.brl(p.total) : 'saiu')}</span>${I.seta}</button>`;
+  }).join('');
+  const prox = s.prox;
+  const porFaz = S.dados.fazendas.map((f) => ({ f, v: (s.pessoas || []).filter((x) => x.f === f.id && valeNoMes(x, prox)).reduce((t, x) => t + Number(x.valor), 0) }))
+    .filter((x) => x.v > 0);
+  const meses = (s.meses || []).slice(0, 4).map((m) => `<div class="item item-fixo"><span><span class="item-t">${esc(mesExt(m.mes))}</span>
+      <span class="item-m">${esc(m.st === 'desfeito' ? 'desfeito por você (não entra de novo sozinho)' : m.auto ? 'entrou sozinho no dia 1' : 'lançado à mão')}</span></span>
+      <span class="item-v">${esc(m.st === 'desfeito' ? '—' : F.brl(m.total))}</span><span></span></div>`).join('');
+  const proxTxt = Number(s.prox_total) > 0
+    ? `<p class="nota"><b>Próximo: ${esc(dt(prox))} entra sozinho ${esc(F.brl(s.prox_total))}</b>${porFaz.length > 1 ? ` (${esc(porFaz.map((x) => `${x.f.codigo} ${F.brl(x.v)}`).join(' · '))})` : ''} e chega no aviso das 5h do Telegram, com ↩️ Desfazer.</p>`
+    : '<p class="nota">Nenhum salário para entrar no próximo dia 1.</p>';
+  return bloco('Salários', 'entram sozinhos no Financeiro todo dia 1 (mão de obra)', `
+    ${botaoRefazer()}
+    ${ps.length ? `<div class="lista">${itens}</div>` : '<p class="vazio">Nenhum salário cadastrado.</p>'}
+    ${proxTxt}
+    ${meses ? `<p class="nota"><b>Últimos meses</b></p><div class="lista">${meses}</div>` : ''}
+    <div class="chips"><button class="chip" data-ir="#lancar/salario/novo">+ Funcionário novo</button></div>
+    <p class="nota">Toque no nome para mudar o valor ou parar o salário de quem saiu. Vale a partir do salário de ${esc(mesExt(valeSal()))}.</p>`);
+}
+
+// o que mudou (para a revisão, o botão e o envio)
+function mudancasSal(r) {
+  const ps = pessoasSal();
+  const novo = r.quem === '__novo';
+  const p = !novo && r.quem ? ps.find((x) => x.nome.toLowerCase() === String(r.quem).toLowerCase()) : null;
+  if (!novo && !p) return null;
+  const nome = novo ? String(r.nome || '').trim().replace(/\s+/g, ' ') : p.nome;
+  if (!nome) return null;
+  if (novo && ps.some((x) => x.nome.toLowerCase() === nome.toLowerCase())) return { erro: `${nome} já está nos salários: toque no nome dele.` };
+  const fun = String(r.fun ?? (p ? p.funcao : '') ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const valores = {}, partes = [];
+  let total = 0;
+  for (const f of S.dados.fazendas) {
+    const linha = p ? linhaSal(p, f.id) : null;
+    const txt = r.parar ? '' : String((r.v || {})[f.id] ?? '').trim();
+    const v = txt ? lerReais(txt) : null;
+    if (txt && (v === null || v < 0)) return { erro: `Valor da ${f.codigo} não entendido.` };
+    if (v !== null && v >= 100000) return { erro: `Salário fora do normal na ${f.codigo}.` };
+    if (v > 0) {
+      total += v;
+      valores[f.id] = v;
+      if (!linha) partes.push(novo ? `${f.codigo} ${F.brl(v)}` : `${f.codigo}: ${F.brl(v)} (começa)`);
+      else if (Number(linha.valor) !== v) partes.push(`${f.codigo}: ${F.brl(linha.valor)} → ${F.brl(v)}`);
+      else if (linha.ate) partes.push(`${f.codigo}: continua com ${F.brl(v)}`);
+      else if (fun && fun !== String(linha.funcao || '').toLowerCase()) partes.push(`${f.codigo}: função → ${fun}`);
+    } else if (linha && !linha.ate) {
+      valores[f.id] = '';
+      partes.push(linha.desde > ultSal() ? `${f.codigo}: não começa mais` : `${f.codigo}: para (o último é o de ${mesExt(ultSal())})`);
+    }
+  }
+  if (novo && !total) return { erro: 'Falta o valor do salário.' };
+  if (!partes.length) return { erro: r.parar ? `${nome} já saiu dos salários.` : 'Nada mudou.' };
+  const sai = !novo && !total;
+  return { ok: true, novo, nome, fun, valores, partes, total, sai };
+}
+PRONTO.salario = (r) => !!(mudancasSal(r) || {}).ok;
+
+FORMS.salario = function (r) {
+  if (!SAL()) return `${cabForm('salario')}<p class="vazio">Abra o app com internet uma vez para trazer os salários.</p>`;
+  const ps = pessoasSal();
+  const novo = r.quem === '__novo';
+  const p = !novo && r.quem ? ps.find((x) => x.nome.toLowerCase() === String(r.quem).toLowerCase()) : null;
+  const vem = valeSal();
+  const quem = `<div class="campo"><span>Quem</span><div class="chips quebra">${ps.map((x) => `<button class="chip" data-acao="w-quem" data-valor="${esc(x.nome)}" aria-pressed="${!!p && p.nome === x.nome}">${esc(x.nome)}</button>`).join('')}
+    <button class="chip" data-acao="w-quem" data-valor="__novo" aria-pressed="${novo}">+ Funcionário novo</button></div></div>`;
+  if (!p && !novo) {
+    return `${cabForm('salario')}${botaoRefazer()}${quem}<p class="nota">Os salários entram sozinhos no Financeiro todo dia 1 (mão de obra) e chegam no aviso das 5h do Telegram, com ↩️ Desfazer. Aqui você muda o valor, põe funcionário novo ou para o salário de quem saiu.</p>`;
+  }
+  const m = mudancasSal(r);
+  const campos = r.parar ? `<p class="nota"><b>${esc(p.nome)} sai dos salários:</b> o último é o de ${esc(mesExt(ultSal()))}; a partir de ${esc(mesExt(vem))} não entra mais.</p>`
+    : S.dados.fazendas.map((f) => `<label class="campo"><span>Salário por mês na ${esc(f.codigo)} (R$)</span>
+        <input id="w-v-${f.id}" class="num-grande" inputmode="decimal" autocomplete="off" value="${esc((r.v || {})[f.id] ?? '')}" placeholder="vazio = não ganha nesta"></label>`).join('');
+  return `${cabForm('salario')}${quem}
+    ${novo ? `<label class="campo"><span>Nome</span><input id="w-nome" maxlength="40" autocomplete="off" value="${esc(r.nome || '')}" placeholder="ex.: João"></label>` : ''}
+    <label class="campo"><span>Função</span><input id="w-fun" maxlength="40" autocomplete="off" value="${esc(r.fun ?? (p ? p.funcao : '') ?? '')}" placeholder="ex.: vaqueiro, cerqueiro, tratorista"></label>
+    ${campos}
+    ${p && p.ativos.length ? `<div class="chips"><button class="chip" data-acao="w-parar" aria-pressed="${!!r.parar}">Saiu da fazenda (parar o salário)</button></div>` : ''}
+    <p class="nota">${esc(textoVale(vem))}${vem > hojeISO() ? ` Se o de ${esc(mesExt(hojeISO().slice(0, 8) + '01'))} já entrou com o valor errado: toque em ↩️ Desfazer no aviso do Telegram, acerte aqui e toque em "Lançar os salários de ${esc(mesExt(hojeISO().slice(0, 8) + '01'))}" (aparece no Financeiro e aqui em Salários). Não lance salário em Despesa da fazenda: sairia em dobro.` : ''}</p>
+    <p class="nota aviso-t" id="w-erro">${esc(m && m.erro ? m.erro : '')}</p>
+    <button class="btn" data-acao="l-revisar" ${m && m.ok ? '' : 'disabled'}>Revisar e confirmar</button>`;
+};
+MONTAR.salario = function (r) {
+  const m = mudancasSal(r);
+  if (!m || !m.ok) return null;
+  const vem = valeSal();
+  const quem = `${m.nome}${m.fun ? ` (${m.fun})` : ''}`;
+  return {
+    dados: { data: hojeISO(), nome: m.nome, funcao: m.fun || null, novo: m.novo, valores: m.valores },
+    resumo: `Salário ${m.nome}: ${m.sai ? 'sai' : m.partes.join(' · ')}`,
+    linhas: [m.novo ? `Funcionário novo: ${quem}` : `Funcionário: ${quem}`, ...m.partes,
+      m.sai ? `Sai dos salários: o último é o de ${mesExt(ultSal())}; a partir de ${mesExt(vem)} não entra mais.`
+        : `Por mês: ${F.brl(m.total)}`,
+      m.sai ? null : textoVale(vem)].filter(Boolean),
+  };
+};
+
+// toques e digitação da tela de salários
+document.addEventListener('click', (ev) => {
+  if (!ev.target.closest('[data-acao="sal-refazer"]')) return;
+  const z = refazerSal();
+  if (!z) return;
+  const r0 = rascunhos().salario;   // mudança deixada pela metade em Salários continua lá
+  confirmarLancamento('salario', { data: hojeISO(), acao: 'lancar_mes' }, `Salários de ${mesExt(z.mes)} lançados de novo: ${F.brl(z.total)}`);
+  if (r0) guardarRasc('salario', r0);
+});
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-acao^="w-"]');
+  if (!b || tipoAtual() !== 'salario') return;
+  const acao = b.dataset.acao, v = b.dataset.valor;
+  if (acao === 'w-quem') {
+    return mexer((r) => {
+      const p = pessoasSal().find((x) => x.nome === v);
+      Object.assign(r, { quem: v, parar: false, nome: '', revisar: false });
+      r.fun = p ? p.funcao : '';
+      r.v = {};
+      if (p) for (const x of p.ativos) r.v[x.f] = reaisCampo(x.valor);
+    });
+  }
+  if (acao === 'w-parar') return mexer((r) => { r.parar = !r.parar; });
+});
+document.addEventListener('input', (ev) => {
+  const el = ev.target;
+  if (!el.id || !/^w-/.test(el.id) || tipoAtual() !== 'salario') return;
+  mexer((r) => {
+    if (el.id === 'w-nome') r.nome = el.value;
+    if (el.id === 'w-fun') r.fun = el.value;
+    if (el.id.startsWith('w-v-')) { r.v = r.v || {}; r.v[el.id.slice(4)] = el.value; }
+  }, false);
+  const m = mudancasSal(rasc('salario'));
+  const btn = $('[data-acao="l-revisar"]');
+  if (btn) btn.disabled = !(m && m.ok);
+  const er = $('#w-erro');
+  if (er) er.textContent = m && m.erro ? m.erro : '';
+});
+// "#lancar/salario/Gercino" abre já com a pessoa; "#lancar/salario/novo" abre o funcionário novo
+function preSalario(r, pre) {
+  const nome = decodeURIComponent(pre);
+  if (nome === 'novo') { Object.assign(r, { quem: '__novo', nome: '', fun: '', v: {}, parar: false, revisar: false }); return; }
+  const p = pessoasSal().find((x) => x.nome === nome);
+  if (!p) return;
+  Object.assign(r, { quem: p.nome, fun: p.funcao, parar: false, revisar: false, v: {} });
+  for (const x of p.ativos) r.v[x.f] = reaisCampo(x.valor);
+}

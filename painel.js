@@ -523,6 +523,7 @@ function secFinanceiro() {
   })), 'Nenhum produto com movimento.');
   return `<div class="kpis">${kpis.join('')}</div>
     ${typeof blocoComparacao === 'function' ? blocoComparacao() : ''}
+    ${typeof blocoSalarios === 'function' ? blocoSalarios() : ''}
     ${bloco('Receitas e despesas por mês', 'últimos 12 meses', `${legenda([{ rot: 'Receitas', c: corP('fin', 'receitas') }, { rot: 'Despesas', c: corP('fin', 'despesas') }])}${fluxo}`)}
     ${bloco('Gasto do ano por centro de custo', '', centro)}
     ${bloco('Gasto por mês', 'por centro de custo', `${legenda(centros.map((c) => ({ rot: NOME_CENTRO[c] || c, c: corP('centro', c) })))}${porMes}`)}
