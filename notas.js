@@ -4,8 +4,12 @@
 // App 2.20 (01/12): só é da fazenda a nota com a inscrição estadual da fazenda; sem ela, "parece da fazenda — confira"
 // (botões "É da fazenda" / "Não é da fazenda") ou "fora da fazenda" (escondidas atrás de um botão).
 // App 2.21 (02/12, pedido do produtor): botões de mês (Dez 2026, Nov 2026…) — mostra só as notas do mês escolhido, com o total do mês.
+// App 2.28 (17/12, pedido do produtor): a operação de cada nota (pelo CFOP): compra, 🎁 bonificação, 📑 nota mãe, 🚚 remessa…;
+// o total do mês é o gasto (compra e nota mãe), com bonificação e remessa à parte; e o saldo de cada nota mãe de entrega
+// futura, com o valor da nota mãe que não veio pela Receita informado aqui (ex.: Vaccinar 10618 de junho).
 const CH_NOTAS = 'cd.notas';
-const NF = { dados: undefined, quando: null, carregando: false, enviando: false, erro: null, msg: null, trocar: false, aberta: null, arquivo: null, verFora: false, mes: null };
+const NF = { dados: undefined, quando: null, carregando: false, enviando: false, erro: null, msg: null, trocar: false, aberta: null, arquivo: null, verFora: false, mes: null,
+  maeForm: null };
 const nfDados = () => { if (NF.dados === undefined) NF.dados = lerJSON(CH_NOTAS, null); return NF.dados; };
 
 async function nfPedir(corpo, espera = 60000) {
@@ -21,7 +25,8 @@ async function nfPedir(corpo, espera = 60000) {
 
 function nfGuardar(j) {
   if (!j || !j.ok) return;
-  NF.dados = { certificado: j.certificado, busca: j.busca, notas: j.notas || [], ie_fazenda: j.ie_fazenda || [], recuperacao: j.recuperacao || null };
+  NF.dados = { certificado: j.certificado, busca: j.busca, notas: j.notas || [], ie_fazenda: j.ie_fazenda || [], recuperacao: j.recuperacao || null,
+    entregas: j.entregas || [] };
   NF.quando = Date.now();
   gravar(CH_NOTAS, JSON.stringify(NF.dados));
 }
@@ -79,6 +84,34 @@ const nfNomeMes = (m) => (m ? `${NF_MESES[Number(m.slice(5, 7)) - 1]} de ${m.sli
 const nfMesCurto = (m) => (m ? `${NF_MESES[Number(m.slice(5, 7)) - 1].slice(0, 3).replace(/^./, (c) => c.toUpperCase())} ${m.slice(0, 4)}` : 'Sem data');
 const nfParece = (n) => !nfFora(n) && n.da_fazenda === 'parece';
 
+// operação da nota (função notas-fiscais, pelo CFOP). Compra não leva etiqueta: é o normal.
+const nfGasto = (n) => !n.operacao || n.operacao === 'compra' || n.operacao === 'nota_mae';
+const nfEtiqueta = (n) => ({ bonificacao: '🎁 bonificação', nota_mae: '📑 nota mãe', devolucao: '↩️ devolução', entrada: '📥 entrada', outra: '❓ outra operação',
+  remessa: n.nota_mae_numero ? `🚚 remessa da nota ${n.nota_mae_numero}` : '🚚 remessa' })[n.operacao] || '';
+const nfRaiz = (d) => String(d || '').replace(/\D/g, '').slice(0, 8);
+const nfEntregaDa = (n) => ((nfDados() || {}).entregas || []).find((e) => nfRaiz(e.emitente_doc) === nfRaiz(n.emitente_doc) && String(e.numero ?? '') === String(n.nota_mae_numero ?? ''));
+function nfSaldoTexto(e) {
+  const r = e.remessas ? e.remessas.length : 0;
+  const chegou = `chegou ${brl(e.recebido || 0)} em ${r} ${r === 1 ? 'remessa' : 'remessas'}`;
+  if (e.valor === null || e.valor === undefined) return `${chegou}; falta o valor da nota mãe`;
+  if (e.saldo <= 0) return `${chegou}; tudo entregue${e.saldo < 0 ? ` (passou ${brl(-e.saldo)})` : ''}`;
+  return `${chegou}, falta ${brl(e.saldo)}`;
+}
+function nfOperacaoTexto(n) {
+  if (!n.completa || !n.operacao) return '';
+  const cfop = n.operacao_cfops ? ` (CFOP ${n.operacao_cfops})` : '';
+  if (n.operacao === 'bonificacao') return `🎁 Bonificação${cfop}: veio de graça, não soma no gasto. Entra no estoque com custo zero.`;
+  if (n.operacao === 'nota_mae') return `📑 Nota mãe de entrega futura${cfop}: é a que se paga. A mercadoria vem nas remessas, que não somam de novo no gasto.`;
+  if (n.operacao === 'remessa') {
+    const e = nfEntregaDa(n);
+    return `🚚 Remessa de entrega futura${n.nota_mae_numero ? ` da nota mãe ${n.nota_mae_numero}` : ' (a nota não diz qual é a nota mãe)'}${cfop}: já foi paga na nota mãe, não soma de novo no gasto.${e ? ` Nota mãe: ${nfSaldoTexto(e)}.` : ''}`;
+  }
+  if (n.operacao === 'devolucao') return `↩️ Devolução${cfop}: não soma no gasto.`;
+  if (n.operacao === 'entrada') return `📥 Nota de entrada${cfop}: quem comprou de você emitiu (venda de gado ou devolução). Não é gasto.`;
+  if (n.operacao === 'outra') return `❓ Outra operação${cfop} (comodato, demonstração, conserto, compra e bonificação na mesma nota…): confira o que é. Não soma no gasto.`;
+  return `💰 Compra${cfop}: soma no gasto.`;
+}
+
 function nfItem(n) {
   const sit = n.situacao === 'cancelada' ? '<span class="pilula atencao">cancelada</span>'
     : nfFora(n) ? '<span class="pilula neutro">fora da fazenda</span>'
@@ -93,6 +126,7 @@ function nfItem(n) {
         : n.ciencia_motivo ? `A Receita ainda não aceitou a ciência (${n.ciencia_motivo}). O sistema tenta de novo.`
           : 'Por enquanto veio só o resumo (quem vendeu, data e valor). Na próxima busca o sistema dá a ciência para a Receita liberar a nota completa.')}</p>`}
       ${n.da_fazenda_motivo ? `<p class="nota">${n.da_fazenda === 'sim' ? '✅' : n.da_fazenda === 'parece' && !nfFora(n) ? '⚠️' : '➖'} ${esc(n.da_fazenda_motivo.charAt(0).toUpperCase() + n.da_fazenda_motivo.slice(1))}.</p>` : ''}
+      ${nfOperacaoTexto(n) ? `<p class="nota nf-op">${esc(nfOperacaoTexto(n))}</p>` : ''}
       ${n.drive_em ? `<p class="nota">📁 Na pasta Notas fiscais do Drive (para a contadora) desde ${esc(dtc(n.drive_em.slice(0, 10)))}.</p>` : ''}
       ${itens}
       <p class="nota">${esc([n.natureza, n.emitente_cidade, n.numero ? `nota nº ${n.numero}` : null, n.tipo_nf === 0 ? 'nota de entrada (emitida por quem comprou de você)' : null].filter(Boolean).join(' · '))}</p>
@@ -102,7 +136,8 @@ function nfItem(n) {
   if (largo()) return nfLinhaLarga(n, sit, aberta, detalhe);
   return `<button class="item nf-item" data-acao="nf-abrir" data-id="${n.id}" aria-expanded="${aberta}">
       <span><span class="item-n">${esc((n.emitente_nome || 'emitente sem nome').slice(0, 42))}</span>
-      <span class="item-m">${esc(dt((n.data_emissao || '').slice(0, 10)))} · ${n.valor !== null && n.valor !== undefined ? esc(brl(n.valor)) : 'R$ —'}${n.tipo_nf === 0 ? ' · entrada' : ''}</span></span>
+      <span class="item-m">${esc(dt((n.data_emissao || '').slice(0, 10)))} · ${n.valor !== null && n.valor !== undefined ? esc(brl(n.valor)) : 'R$ —'}${n.tipo_nf === 0 ? ' · entrada'
+        : nfEtiqueta(n) ? ` · ${esc(nfEtiqueta(n))}` : ''}</span></span>
       ${sit}${I.seta}</button>${detalhe}`;
 }
 
@@ -112,7 +147,8 @@ function nfLinhaLarga(n, sit, aberta, detalhe) {
   return { cl: `nf-linha-l${aberta ? ' aberta' : ''}`, attrs: ` data-acao="nf-abrir" data-id="${n.id}" aria-expanded="${aberta}" tabindex="0"`,
     c: [esc(dt((n.data_emissao || '').slice(0, 10))),
       `<b>${esc(n.emitente_nome || 'emitente sem nome')}</b>${n.emitente_cidade || n.natureza ? `<small>${esc([n.emitente_cidade, n.natureza].filter(Boolean).join(' · '))}</small>` : ''}`,
-      esc(n.numero || ''), `${n.valor !== null && n.valor !== undefined ? `<b>${esc(brl(n.valor))}</b>` : 'R$ —'}${n.tipo_nf === 0 ? '<small>entrada</small>' : ''}`, sit],
+      esc(n.numero || ''), `${n.valor !== null && n.valor !== undefined ? `<b>${esc(brl(n.valor))}</b>` : 'R$ —'}${n.tipo_nf === 0 ? '<small>entrada</small>' : ''}`,
+      `${sit}${n.tipo_nf !== 0 && nfEtiqueta(n) ? `<small>${esc(nfEtiqueta(n))}</small>` : ''}`],
     depois: aberta ? `<tr class="nf-det-l"><td colspan="${NF_COLS.length}">${detalhe}</td></tr>` : '' };
 }
 const nfLista = (l) => (largo() ? tabelaHTML(NF_COLS, l.map(nfItem)) : `<div class="lista">${l.map(nfItem).join('')}</div>`);
@@ -130,7 +166,16 @@ function telaNotas() {
   const fora = notas.filter(nfFora);
   const parece = principais.filter(nfParece);
   const daFazenda = principais.filter((n) => n.da_fazenda === 'sim' && n.situacao !== 'cancelada');
-  const total = daFazenda.reduce((s, n) => s + (Number(n.valor) || 0), 0);
+  // gasto do mês: só compra e nota mãe; bonificação, remessa e o resto à parte (17/12)
+  const soma = (l) => l.reduce((s, n) => s + (Number(n.valor) || 0), 0);
+  const gasto = daFazenda.filter(nfGasto);
+  const total = soma(gasto);
+  const totalTexto = `${daFazenda.length} da fazenda · ${gasto.length === daFazenda.length ? '' : 'gasto '}${brl(total)}`;
+  const porOp = (op) => daFazenda.filter((n) => n.operacao === op);
+  const outras = daFazenda.filter((n) => !nfGasto(n) && n.operacao !== 'bonificacao' && n.operacao !== 'remessa');
+  const aParte = [porOp('bonificacao').length ? `🎁 bonificação ${brl(soma(porOp('bonificacao')))}` : null,
+    porOp('remessa').length ? `🚚 remessa ${brl(soma(porOp('remessa')))}` : null, outras.length ? `↩️ outras ${brl(soma(outras))}` : null].filter(Boolean).join(' · ');
+  const ents = (d && d.entregas) || [];
   const ie = d && d.ie_fazenda && d.ie_fazenda.length ? d.ie_fazenda.join(' ou ') : null;
   const rec = d && d.recuperacao;
   const certBloco = c ? `<div class="bloco"><div class="bloco-h"><p class="h2">Certificado digital</p><span class="pilula ok">no cofre</span></div>
@@ -151,7 +196,11 @@ function telaNotas() {
     </div>` : '';
   const chipsMes = meses.length ? `<div class="chips nf-meses" role="group" aria-label="Mês">${meses.map((m) =>
     `<button class="chip" data-acao="nf-mes" data-valor="${esc(m)}" aria-pressed="${m === NF.mes}">${esc(nfMesCurto(m))}${todas.some((n) => nfMes(n) === m && nfParece(n)) ? ' ⚠️' : ''}</button>`).join('')}</div>` : '';
-  const lista = c ? `${chipsMes}<div class="bloco-h"><p class="h2">${esc(nfNomeMes(NF.mes).replace(/^./, (x) => x.toUpperCase()))} (${principais.length})</p>${daFazenda.length ? `<span class="nota">${daFazenda.length} da fazenda · ${esc(brl(total))}</span>` : ''}</div>
+  const entBloco = c && ents.length ? `<div class="bloco nf-entregas"><p class="h2">🚚 Entrega futura</p>
+      <p class="nota">A nota mãe é a que se paga; a mercadoria chega nas remessas, que não somam de novo no gasto.</p>
+      ${ents.map(nfEntregaHTML).join('')}</div>` : '';
+  const lista = c ? `${chipsMes}<div class="bloco-h"><p class="h2">${esc(nfNomeMes(NF.mes).replace(/^./, (x) => x.toUpperCase()))} (${principais.length})</p>${daFazenda.length ? `<span class="nota">${esc(totalTexto)}</span>` : ''}</div>
+    ${aParte ? `<p class="nota nf-aparte">${esc(aParte)} (não somam no gasto)</p>` : ''}
     ${parece.length ? `<div class="dica nf-parece"><b>⚠️ ${parece.length} ${parece.length === 1 ? 'nota sem a inscrição da fazenda parece' : 'notas sem a inscrição da fazenda parecem'} ser da fazenda</b><span>Abra e diga se é ou não é.</span></div>` : ''}
     ${principais.length ? nfLista(principais) : '<p class="vazio">Nenhuma nota ainda.</p>'}
     ${fora.length ? `<button class="btn sec" data-acao="nf-ver-fora">${NF.verFora ? 'Esconder' : 'Ver'} ${fora.length === 1 ? 'a nota' : `as ${fora.length} notas`} fora da fazenda (sem a inscrição)</button>
@@ -164,8 +213,61 @@ function telaNotas() {
     ${NF.erro ? `<p class="aviso-t">${esc(NF.erro)}</p>` : ''}
     ${!d && NF.carregando ? '<p class="vazio">Buscando…</p>' : ''}
     ${!d && !NF.carregando && !navigator.onLine ? '<p class="vazio">Ainda não há nada guardado neste aparelho.</p>' : ''}
-    ${d || NF.erro ? certBloco : ''}${d ? buscaBloco + lista : ''}
+    ${d || NF.erro ? certBloco : ''}${d ? buscaBloco + entBloco + lista : ''}
   </section>`;
+}
+
+// uma nota mãe de entrega futura: valor, remessas que chegaram e o saldo; sem valor (veio antes dos 90 dias da Receita) → informar
+function nfEntregaHTML(e) {
+  const k = `${nfRaiz(e.emitente_doc)}|${e.numero ?? ''}`;
+  const nome = (e.emitente_nome || 'vendedor').split(/\s+/).slice(0, 2).join(' ');
+  const sem = e.valor === null || e.valor === undefined;
+  const pil = sem ? '<span class="pilula atencao">falta o valor</span>' : e.saldo <= 0 ? '<span class="pilula ok">entregue</span>'
+    : `<span class="pilula neutro">falta ${esc(brl(e.saldo))}</span>`;
+  const editar = e.numero && (sem || NF.maeForm === k);
+  const valorAtual = sem ? '' : Number(e.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const form = editar ? `<div class="nf-mae-form">
+      <label class="campo"><span>Valor total da nota mãe ${esc(e.numero)}</span><input class="nf-mae-valor" inputmode="decimal" autocomplete="off" placeholder="ex.: 7.544,52" value="${esc(valorAtual)}"></label>
+      <label class="campo"><span>Data da nota mãe (se souber)</span><input class="nf-mae-data" type="date" value="${esc(e.data_emissao || '')}"></label>
+      <button class="btn" data-acao="nf-mae-guardar" data-doc="${esc(e.emitente_doc || '')}" data-num="${esc(e.numero)}" ${NF.enviando ? 'disabled' : ''}>Guardar a nota mãe</button>
+      ${NF.maeForm === k ? '<button class="btn sec" data-acao="nf-mae-cancelar">Cancelar</button>' : ''}</div>` : '';
+  return `<div class="nf-entrega">
+      <div class="bloco-h"><p><b>${esc(nome)}</b> · nota mãe ${e.numero ? esc(e.numero) : 'sem número'}${e.data_emissao ? ` de ${esc(dt(e.data_emissao))}` : ''}${sem ? '' : ` · ${esc(brl(e.valor))}`}</p>${pil}</div>
+      <p class="nota">${esc(nfSaldoTexto(e).replace(/^./, (x) => x.toUpperCase()))}.${e.origem === 'informada' ? ' (valor informado por você)' : ''}</p>
+      ${(e.remessas || []).map((r) => `<p class="nf-linha"><span>${esc(dt(r.data_emissao || ''))} · remessa nº ${esc(r.numero ?? '—')}</span><b>${esc(brl(r.valor || 0))}</b></p>`).join('')}
+      ${!e.numero ? '<p class="nota">A remessa não diz o número da nota mãe; veja nas observações da nota.</p>' : ''}
+      ${form}
+      ${e.origem === 'informada' && !editar ? `<button class="btn sec" data-acao="nf-mae-corrigir" data-k="${esc(k)}">Corrigir o valor</button>
+        <button class="btn sec" data-acao="nf-mae-tirar" data-doc="${esc(e.emitente_doc || '')}" data-num="${esc(e.numero)}">Tirar esta nota mãe</button>` : ''}
+    </div>`;
+}
+
+// "7.544,52", "7544,52", "7544.52" ou "R$ 7.544" → 7544.52 / 7544
+function nfValorBr(v) {
+  const t = String(v || '').replace(/[R$\s]/g, '');
+  if (/,/.test(t)) return Number(t.replace(/\./g, '').replace(',', '.'));
+  if (/^\d{1,3}(\.\d{3})+$/.test(t)) return Number(t.replace(/\./g, ''));
+  return Number(t);
+}
+
+async function nfMaeEnviar(corpo, ok) {
+  if (!navigator.onLine) { NF.msg = { titulo: 'Sem internet', texto: 'Para guardar a nota mãe, precisa de sinal.' }; return nfRedesenhar(); }
+  NF.enviando = true; nfRedesenhar();
+  try {
+    const { j } = await nfPedir({ acao: 'nota_mae', ...corpo }, 25000);
+    if (j.ok) { nfGuardar(j); NF.maeForm = null; NF.msg = { ok: true, titulo: ok, texto: 'O saldo da entrega futura já está atualizado.' }; }
+    else NF.msg = { titulo: 'Não guardei', texto: j.texto || 'Tente de novo.' };
+  } catch { NF.msg = { titulo: 'Sem resposta', texto: 'Tente de novo.' }; }
+  NF.enviando = false;
+  nfRedesenhar();
+}
+
+function nfMaeGuardar(b) {
+  const caixa = b.closest('.nf-entrega');
+  const valor = nfValorBr(caixa.querySelector('.nf-mae-valor').value);
+  const data = caixa.querySelector('.nf-mae-data').value || null;
+  if (!(valor > 0)) { NF.msg = { titulo: 'Falta o valor', texto: 'Digite o valor total da nota mãe (ex.: 7.544,52).' }; return nfRedesenhar(); }
+  nfMaeEnviar({ emitente_doc: b.dataset.doc, numero: Number(b.dataset.num), valor: Math.round(valor * 100) / 100, data }, 'Nota mãe guardada ✅');
 }
 
 async function nfBase64(arquivo) {
@@ -235,6 +337,10 @@ document.addEventListener('click', (ev) => {
   else if (acao === 'nf-marcar') nfMarcar(Number(b.dataset.id), b.dataset.valor);
   else if (acao === 'nf-ver-fora') { NF.verFora = !NF.verFora; nfRedesenhar(); }
   else if (acao === 'nf-mes') { NF.mes = b.dataset.valor; NF.aberta = null; NF.verFora = false; nfRedesenhar(); }
+  else if (acao === 'nf-mae-guardar') nfMaeGuardar(b);
+  else if (acao === 'nf-mae-corrigir') { NF.maeForm = b.dataset.k; NF.msg = null; nfRedesenhar(); }
+  else if (acao === 'nf-mae-cancelar') { NF.maeForm = null; nfRedesenhar(); }
+  else if (acao === 'nf-mae-tirar') nfMaeEnviar({ emitente_doc: b.dataset.doc, numero: Number(b.dataset.num), cancelar: true }, 'Nota mãe tirada');
 });
 document.addEventListener('change', (ev) => {
   if (ev.target.id !== 'nf-arquivo') return;

@@ -515,6 +515,13 @@ button { font: inherit; color: inherit; }
 .dica.nf-ok { background: color-mix(in srgb, var(--bom) 14%, var(--cartao)); border-color: color-mix(in srgb, var(--bom) 45%, var(--linha)); }
 .dica.nf-ok b { color: var(--bom); }
 .nf-meses { margin: 6px 0 10px; }
+/* operação da nota e entrega futura (app 2.28) */
+.nf-aparte { margin: -2px 0 10px; }
+.nf-entregas { display: flex; flex-direction: column; gap: 8px; }
+.nf-entrega { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px dashed var(--linha); }
+.nf-entrega .bloco-h p { margin: 0; }
+.nf-entrega .nf-linha { flex-direction: row; justify-content: space-between; gap: 10px; }
+.nf-mae-form { display: flex; flex-direction: column; gap: 10px; }
 
 /* bezerros mês a mês (app 2.23) */
 .bz-resumo { gap: 4px; }
