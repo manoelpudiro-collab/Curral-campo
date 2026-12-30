@@ -233,6 +233,13 @@ function telaPainel(secao) {
   </section>`;
 }
 
+// custo por prenhez de um protocolo: o real depois do DG (050); antes, a conta com 60% de prenhez
+function custoPrenhez(c) {
+  if (!c.com_dg) return `por prenhez* ${F.brl(c.custo_prenhez_60)}`;
+  const dg = `${F.int(c.prenhas)} ${Number(c.prenhas) === 1 ? 'prenha' : 'prenhas'} de ${F.int(c.com_dg)} com DG${Number(c.com_dg) < Number(c.inseminadas) ? `, faltam ${F.int(c.inseminadas - c.com_dg)}` : ''}`;
+  return c.custo_prenhez_real == null ? `${dg} · sem prenhez para dividir o custo`
+    : `custo real por prenhez ${F.brl(c.custo_prenhez_real)} (${dg}; ${F.brl(c.real_inseminada)} por inseminada)`;
+}
 function kpiPrenhez(r, comTouro) {
   const neutro = Number(r.prenhas_ultimo_dg) > 0 && Number(r.prenhas_touro) >= Number(r.prenhas_ultimo_dg);
   const sub = `<b>${esc(F.int(r.prenhas_ultimo_dg))}</b> prenhas de ${esc(F.int(r.diagnosticadas))}${r.data_ultimo_dg ? ` · DG de ${esc(dtc(r.data_ultimo_dg))}` : ''}`
@@ -449,9 +456,9 @@ function secReproducao() {
     v: p.taxa_concepcao_pct != null ? `${esc(F.pct(p.taxa_concepcao_pct))}<small>concepção</small>` : p.proxima_etapa ? `${esc(dtc(p.proxima_etapa))}<small>próxima</small>` : '',
   })), 'Nenhum protocolo.');
   const custo = temP('custo_protocolo') ? bloco('Custo previsto por protocolo', 'todas as etapas', `${linhasLista(P('custo_protocolo').map((c) => ({
-    t: esc(c.protocolo), s: esc(`${F.int(c.animais)} animais · ${F.brl(c.custo_animal)} por animal · por prenhez* ${F.brl(c.custo_prenhez_60)}`),
+    t: esc(c.protocolo), s: esc([c.animais ? `${F.int(c.animais)} animais` : null, `${F.brl(c.custo_animal)} por animal`, custoPrenhez(c)].filter(Boolean).join(' · ')),
     v: `${esc(F.brl0(c.custo_lote))}<small>lote inteiro</small>`,
-  })), 'Nenhum protocolo.')}<p class="nota">* Custo reprodutivo dividido por 60% de prenhez. Cada etapa só entra no gasto do ano quando é feita.</p>`) : '';
+  })), 'Nenhum protocolo.')}<p class="nota">* Antes do DG: custo reprodutivo previsto dividido por 60% de prenhez. Depois do DG sai o <b>real</b>: o que foi gasto de verdade por inseminada (hormônio que cada uma tomou, sêmen e veterinário) dividido pela prenhez do DG. Cada etapa só entra no gasto do ano quando é feita.</p>`) : '';
   const partos = linhasLista(P('partos_previstos').map((p) => ({
     t: `${esc(p.numero)} <small>${esc(p.fazenda)}</small>`, s: esc([NOME_CAT[p.categoria] || p.categoria, p.referencia].filter(Boolean).join(' · ')),
     v: `${esc(dt(p.parto_previsto))}<small>${esc(relativo(p.parto_previsto))}</small>`, ir: idDoNumero(p.numero) ? `#animal/${idDoNumero(p.numero)}` : null,

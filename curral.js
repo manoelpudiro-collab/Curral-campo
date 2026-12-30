@@ -155,12 +155,12 @@ const padraoDo = (a, r) => { const st = linhasDo(a, r); return r.on.filter((id) 
 // ------------------------------------------------------------------ eCG por animal (2.22)
 const idECG = (r) => (r.on || []).find((id) => (S.idx.manejos.get(id) || {}).etapa === 'eCG') || null;
 // opções: o produto do manejo primeiro, depois os do cadastro com função eCG
-function opcoesECG(r) {
-  const m = S.idx.manejos.get(idECG(r)) || {};
-  const doManejo = String(m.prod || '').toUpperCase();
-  const l = (S.dados.produtos || []).filter((p) => p.func === 'eCG').map((p) => String(p.nome).toUpperCase());
+function opcoesProd(m, func) {
+  const doManejo = String((m || {}).prod || '').toUpperCase();
+  const l = (S.dados.produtos || []).filter((p) => p.func === func).map((p) => String(p.nome).toUpperCase());
   return [...new Set([doManejo, ...l].filter(Boolean))].sort((x, y) => (x === doManejo ? -1 : y === doManejo ? 1 : x.localeCompare(y, 'pt-BR')));
 }
+const opcoesECG = (r) => opcoesProd(S.idx.manejos.get(idECG(r)), 'eCG');
 const ecgSessao = (r) => r.ecgS || opcoesECG(r)[0] || '';
 const ehNovilha = (a) => !!a && a.c === 'novilha';
 // dose pelo cadastro do produto ("vacas 1,5 ml · novilhas 1 ml"); se não achar, a dose do manejo

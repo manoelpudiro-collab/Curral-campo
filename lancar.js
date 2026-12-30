@@ -652,10 +652,10 @@ function pendentesDoAnimal(a) {
       if (it.a === a.id) l.push({ d: d.data, t: `Desmama · ${kg(it.kg)}${it.brinco ? ` · brinco novo ${it.brinco}` : ''}` });
     }
     if (x.tipo === 'd0') for (const it of d.itens || []) {
-      if (it.a === a.id) l.push({ d: d.data, t: `D0 · ${(d.novo || {}).nome || (S.idx.prot.get(d.prot) || {}).nome || 'protocolo'}${it.us === 'cheia' ? ' · cheia, fora da IATF' : ` · ${(it.m || []).length} etapa(s)`}${typeof it.ecc === 'number' ? ` · ECC ${numBR(it.ecc, 2)}` : ''}` });
+      if (it.a === a.id) l.push({ d: d.data, t: `D0 · ${(d.novo || {}).nome || (S.idx.prot.get(d.prot) || {}).nome || 'protocolo'}${it.us === 'cheia' ? ' · cheia, fora da IATF' : ` · ${(it.m || []).length} etapa(s)`}${it.impl ? ` · ${it.impl}` : ''}${typeof it.ecc === 'number' ? ` · ECC ${numBR(it.ecc, 2)}` : ''}` });
     }
     if (x.tipo === 'dgd0') for (const it of d.itens || []) {
-      if (it.a === a.id) l.push({ d: d.data, t: `DG${it.r ? ` · ${it.r === 'p' ? 'prenha' : 'vazia'}` : ''}${it.destino ? ` → ${DESTINO_TXT[it.destino]}` : ''}${typeof it.ecc === 'number' ? ` · ECC ${numBR(it.ecc, 2)}` : ''}` });
+      if (it.a === a.id) l.push({ d: d.data, t: `DG${it.r ? ` · ${it.r === 'p' ? 'prenha' : 'vazia'}` : ''}${it.destino ? ` → ${DESTINO_TXT[it.destino]}` : ''}${it.impl ? ` · ${it.impl}` : ''}${typeof it.ecc === 'number' ? ` · ECC ${numBR(it.ecc, 2)}` : ''}` });
     }
     if (x.tipo === 'dg') for (const it of d.itens || []) {
       if (it.a === a.id) l.push({ d: d.data, t: `Diagnóstico de gestação · ${it.r === 'p' ? 'prenha' : 'vazia'}` });

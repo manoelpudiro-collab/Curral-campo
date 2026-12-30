@@ -25,6 +25,7 @@ const calAgora = () => (SAN().calendario || []).filter((c) => c.agora && (c.ids 
 
 const ALERTA_EST = {
   vencido: ['Vencido', 's-vazia'], acabou: ['Acabou', 's-vazia'], falta_manejo: ['Não dá para o manejo', 's-vazia'],
+  pode_faltar: ['Pode faltar para o manejo', 's-solteira'],   // 050: só falta se quem está sem DG der vazia
   negativo: ['Falta lançar a compra', 's-vazia'], acabando: ['Acabando', 's-solteira'], vence: ['Vence logo', 's-solteira'], sem_compra: ['Sem compra lançada', 's-ativo'],
 };
 const unBR = (un, q) => (un === 'saco' ? (Number(q) === 1 ? 'saco' : 'sacos') : un === 'unidade' ? (Number(q) === 1 ? 'unidade' : 'unidades') : un || '');
@@ -38,6 +39,15 @@ function frascos(e) {
   const r = Math.round(n * 10) / 10;
   return ` (${Number.isInteger(r) ? '' : '~'}${F.dec(r, 1)} ${r === 1 ? 'frasco' : 'frascos'} de ${F.int(e.frasco)} ml)`;
 }
+// quanto os próximos manejos pedem (050): D0 e D8 da 2ª IATF contam as vazias e, até sair o DG, também as sem DG ("até")
+function textoPrecisa(e) {
+  const un = (q) => `${F.dec(q, 1)} ${unBR(e.un, q)}`;
+  if (!e.dets) return `manejo de ${dtc(e.manejo)} precisa de ${un(e.precisa)}`;
+  const ate = Number(e.precisa) > Number(e.certo);
+  const falta = Number(e.precisa) - Number(e.saldo_g);
+  return [`${e.dets.map((x) => `${x.r || 'manejo'} de ${dtc(x.d)}`).join(' + ')} ${e.dets.length > 1 ? 'precisam' : 'precisa'} de ${ate ? 'até ' : ''}${un(e.precisa)}${ate ? ' (se todas as sem DG derem vazias)' : ''}`,
+    e.outros ? `contando ${e.outros}: ${un(e.saldo_g)}` : null, falta > 0 ? `${ate ? 'faltariam' : 'faltam'} ${un(falta)}` : null].filter(Boolean).join(' · ');
+}
 function textoEstoque(e) {
   const partes = [];
   const neg = e.saldo != null && e.saldo < 0;   // usado sem compra lançada (044): mostra quanto falta lançar
@@ -45,7 +55,7 @@ function textoEstoque(e) {
   else if (e.saldo != null) partes.push(`tem ${F.dec(e.saldo, 2)} ${unBR(e.un, e.saldo)}${frascos(e)}`);
   if (e.usado_prot) partes.push(`${F.dec(e.usado_prot, 1)} ${unBR(e.un, e.usado_prot)} já usados nos protocolos`);
   if (e.dias != null && !neg) partes.push(e.dias > 0 ? `dá para ~${F.int(e.dias)} dias (uso de ${F.dec(e.uso30, 1)} ${unBR(e.un, e.uso30)} em 30 dias)` : 'não dá para mais um dia');
-  if (e.manejo) partes.push(`manejo de ${dtc(e.manejo)} precisa de ${F.dec(e.precisa, 1)} ${unBR(e.un, e.precisa)}`);
+  if (e.manejo) partes.push(textoPrecisa(e));
   if (e.val) partes.push(`validade ${dt(e.val)}`);
   return partes.join(' · ');
 }
@@ -117,7 +127,7 @@ function secSanidade() {
       <button class="btn sec" data-ir="#lancar/remedio">${I.saude}Lançar vacina ou remédio</button>`)}
     ${bloco('Em carência', 'não vender antes da data', `${carL}<p class="nota">O sistema não deixa lançar a venda de animal em carência.</p>`)}
     ${blocoConsumo()}
-    ${bloco('Estoque', 'pelos dias de uso e pelos manejos dos próximos 45 dias', `${estL}<p class="nota">Avisa quando o que sobrou dá para menos de 15 dias (pelo uso dos últimos 30) ou não dá para o próximo manejo. “Sem compra lançada”: o sistema não sabe quanto tem; mande a compra para lançar. “Falta lançar a compra”: foi usado mais do que as compras lançadas (comprou sem nota ou não lançou); o lançamento entra do mesmo jeito e o aviso das 5h lembra até lançar.</p>`)}`;
+    ${bloco('Estoque', 'pelos dias de uso e pelos manejos dos próximos 45 dias', `${estL}<p class="nota">Avisa quando o que sobrou dá para menos de 15 dias (pelo uso dos últimos 30) ou não dá para os próximos manejos (na 2ª IATF, o D0 e o D8 das vazias; os dois implantes contam juntos). “Sem compra lançada”: o sistema não sabe quanto tem; mande a compra para lançar. “Falta lançar a compra”: foi usado mais do que as compras lançadas (comprou sem nota ou não lançou); o lançamento entra do mesmo jeito e o aviso das 5h lembra até lançar.</p>`)}`;
 }
 
 // avisos do sino (dono): vacina do calendário, carência e estoque
@@ -127,7 +137,10 @@ function avisosSanidade() {
   for (const c of calAgora()) l.push({ t: `${c.nome}: ${c.ids.length} ${c.ids.length === 1 ? 'animal' : 'animais'} para fazer`, s: publicoCal(c), ir: '#painel/sanidade' });
   const car = SAN().carencia || [];
   if (car.length) l.push({ t: `${car.length} ${car.length === 1 ? 'animal' : 'animais'} em carência`, s: 'Não vender antes de liberar.', ir: '#painel/sanidade' });
-  for (const e of estAlertas()) l.push({ t: `${e.nome}: ${(ALERTA_EST[e.alerta] || [e.alerta])[0].toLowerCase()}`, s: textoEstoque(e), ir: '#painel/sanidade' });
+  // o que pode faltar (depende do DG) vai num aviso só, para não encher o sino
+  const est = estAlertas(), pode = est.filter((e) => e.alerta === 'pode_faltar');
+  if (pode.length) l.push({ t: `Pode faltar para os próximos manejos: ${pode.map((e) => e.nome).join(', ')}`, s: 'se todas as sem DG derem vazias', ir: '#painel/sanidade' });
+  for (const e of est.filter((x) => x.alerta !== 'pode_faltar')) l.push({ t: `${e.nome}: ${(ALERTA_EST[e.alerta] || [e.alerta])[0].toLowerCase()}`, s: textoEstoque(e), ir: '#painel/sanidade' });
   return l;
 }
 

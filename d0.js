@@ -8,7 +8,8 @@
 // DG + D0 (app 2.25, migração 045; pedido do produtor em 08/12/2026): no protocolo da 2ª IATF o cartão começa pelo DG da 1ª
 // (o protocolo da mesma fazenda com o nome sem o "2ª "): prenha fica fora; vazia vai para a 2ª IATF (ressinc), para o touro
 // (repasse, cobertura na fazenda) ou para o descarte. Vai para o sistema como "dgd0" (DG na inseminação + D0 das que ficam).
-// Usa expostasDo e iaParaDG do dg.js.
+// DG feito antes na tela de DG (enviado ou ainda na fila do celular) vale aqui: a vazia só pede o destino (app 2.29).
+// Usa inseminadasDo, dgConhecido, dgNaFila, ultimaIA e porNumero do dg.js.
 'use strict';
 
 TIPOS_L.d0 = { t: 'D0 da IATF', ic: 'repro' };
@@ -85,8 +86,10 @@ function proxTxt(s) {
   return [...dias.entries()].sort((x, y) => x[0].localeCompare(y[0]))
     .map(([d, l]) => `${l.some((e) => e.m.etapa === 'inseminacao') ? 'IATF' : `D${l[0].dia}`} em ${dtc(d)}`).join(' · ');
 }
-const naFilaD0 = (id) => fila().some((x) => (x.tipo === 'd0' || x.tipo === 'dgd0') && ((x.dados || {}).itens || []).some((it) => it.a === id));
-const numNaFilaD0 = (n) => fila().some((x) => (x.tipo === 'd0' || x.tipo === 'dgd0') && ((x.dados || {}).itens || []).some((it) => it.n && it.n === n));
+// animais dos D0 (e DG + D0) que estão na fila do celular (f: a fila já lida, para quem pergunta de muitos de uma vez)
+const itensNaFilaD0 = (f = fila()) => f.filter((x) => x.tipo === 'd0' || x.tipo === 'dgd0').flatMap((x) => (x.dados || {}).itens || []);
+const naFilaD0 = (id) => itensNaFilaD0().some((it) => it.a === id);
+const numNaFilaD0 = (n) => itensNaFilaD0().some((it) => it.n && it.n === n);
 // onde o animal já está: neste protocolo, ou em outro com etapa prevista
 function protDoAnimal(a, protId, data = hojeISO()) {
   const l = S.idx.aplic.get(a.id) || [];
@@ -111,8 +114,48 @@ function vaziasDoDG(r) {
     && !passou.has(a.id) && !naFilaD0(a.id)).filter((a) => {
     const u = ultimoDG(a, r.data);
     return u && u.dg === 'negativo' && diasEntre(u.d, r.data) <= D0_DG_DIAS && !protDoAnimal(a, null, r.data).outro;
-  }).sort((x, y) => x.n.localeCompare(y.n, 'pt-BR', { numeric: true }));
+  }).sort(porNumero);
 }
+// ------------------------------------------------------------------ implante por animal (app 2.29, migração 050; pedido do produtor, 30/12)
+// Os produtos com função "implante" (PRIME 0,5 e FERTILCARE IMPLANTE 1200): cada animal leva o que tomou, e o estoque desconta do certo.
+// O escolhido segue para os próximos até trocar (como o eCG); na correção, vale só para aquele animal.
+// null = sem escolha (um implante só no cadastro, ou D0 sem implante)
+function escolhaImpl(r, s) {
+  const e = s.zero.find((x) => x.m.etapa === 'implante'), ops = e ? opcoesProd(e.m, 'implante') : [];
+  return ops.length < 2 ? null : { id: e.id, ops, p: [r.editando ? r.implA : null, r.implS, ops[0]].find((p) => p && ops.includes(p)) };
+}
+// quantos sobram desse implante: o estoque da cópia menos os que estão na fila e nesta lista (sem o que está em correção)
+function sobraImpl(r, p) {
+  const e = (SAN().estoque || []).find((x) => String(x.nome).toUpperCase() === p && x.saldo != null);
+  if (!e) return null;
+  const usados = [...itensNaFilaD0(), ...(r.itens || []).filter((x) => chaveD0(x) !== r.editando)];
+  return Number(e.saldo) - usados.filter((x) => x.impl === p).length;
+}
+function campoImpl(r, s, sel) {
+  const i = escolhaImpl(r, s);
+  if (!i || !sel.includes(i.id)) return '';
+  const sobra = new Map(i.ops.map((o) => [o, sobraImpl(r, o)]));
+  const chip = (o) => `<button class="chip" data-acao="z-impl" data-valor="${esc(o)}" aria-pressed="${o === i.p}">${esc(o)}${sobra.get(o) === null ? '' : ` <small>tem ${esc(numBR(sobra.get(o), 0))}</small>`}</button>`;
+  return `<div class="campo"><span>Implante${r.editando ? ' (só deste animal)' : ' (segue para os próximos)'}</span><div class="chips quebra">${i.ops.map(chip).join('')}</div>
+    ${sobra.get(i.p) !== null && sobra.get(i.p) <= 0 ? `<p class="nota aviso-t">⚠️ Pelo estoque do sistema o ${esc(i.p)} acabou. Se pegou de outro, troque aqui.</p>` : ''}</div>`;
+}
+// nome da etapa no cartão: o implante mostra o escolhido, não o do manejo
+function nomeEtapaD0(e, r, s) {
+  const i = e.m.etapa === 'implante' ? escolhaImpl(r, s) : null;
+  return nomeEtapaC(i ? { ...e.m, prod: i.p } : e.m);
+}
+function implDoItem(r, s, sel) {
+  const i = escolhaImpl(r, s);
+  return i && sel.includes(i.id) ? { impl: i.p } : {};
+}
+// linha da revisão: quantos tomaram a etapa; no implante, quantos de cada um
+function linhaEtapaD0(e, itens) {
+  const l = itens.filter((x) => x.m.includes(e.id));
+  const por = new Map();
+  if (e.m.etapa === 'implante') for (const x of l) if (x.impl) por.set(x.impl, (por.get(x.impl) || 0) + 1);
+  return por.size ? `Implante: ${l.length} de ${itens.length} (${[...por].map(([p, n]) => `${p}: ${n}`).join(' · ')})` : `${nomeEtapaC(e.m)}: ${l.length} de ${itens.length}`;
+}
+
 const itemD0 = (r, k) => (r.itens || []).find((x) => chaveD0(x) === k) || null;
 const padraoD0 = (s, us) => (us === 'cheia' ? s.zero.filter((e) => ehMosca(e.m)).map((e) => e.id) : s.zero.map((e) => e.id));
 const nomeLoteD0 = (r) => (typeof r.lote === 'number' ? `lote ${(S.idx.lotes.get(r.lote) || {}).nome || '?'}` : 'ficam no lote de hoje');
@@ -180,7 +223,7 @@ FORMS.d0 = function (r) {
     ${itens.length ? `<div class="bloco"><h2 class="h2">${I.ok}Passaram (${itens.length})</h2><div class="lista">${itens.slice().reverse().map((x) => {
       const a = x.a ? S.idx.porId.get(x.a) : null, k = chaveD0(x);
       const fora = s.zero.filter((e) => !x.m.includes(e.id) && !ehVit(e.m) && !(x.us === 'cheia')).map((e) => nomes.get(e.id));
-      return `<div class="item item-fixo"><span><span class="item-t">${esc(a ? a.n : x.n)}${a ? '' : ` · nova (${x.cat === 'novilha' ? 'novilha' : `vaca ${x.sr || ''}`.trim()})`} · ${x.m.length} de ${s.zero.length} etapas${typeof x.ecc === 'number' ? ` · ECC ${esc(numBR(x.ecc, 2))}` : ''}</span>
+      return `<div class="item item-fixo"><span><span class="item-t">${esc(a ? a.n : x.n)}${a ? '' : ` · nova (${x.cat === 'novilha' ? 'novilha' : `vaca ${x.sr || ''}`.trim()})`} · ${x.m.length} de ${s.zero.length} etapas${x.impl ? ` · ${esc(x.impl)}` : ''}${typeof x.ecc === 'number' ? ` · ECC ${esc(numBR(x.ecc, 2))}` : ''}</span>
         <span class="item-m${x.aviso || fora.length ? ' aviso-t' : ''}">${esc([x.us === 'cheia' ? 'cheia · fora da IATF' : x.us === 'vazia' ? 'vazia no ultrassom' : null,
           x.sr && a ? `passa a ${x.sr}` : null, fora.length ? `⚠️ não tomou: ${fora.join(', ')}` : null, x.aviso ? `⚠️ ${x.aviso}` : null, x.obs].filter(Boolean).join(' · ') || (a ? resumo(a) : ''))}</span></span>
         ${r.editando === k ? '<span class="acoes-item"><b class="aviso-t">✏️ corrigindo</b></span>'
@@ -266,8 +309,9 @@ function cartaoD0(r, s) {
         <button class="chip" data-acao="z-cat" data-valor="novilha" aria-pressed="${r.cat === 'novilha'}">Novilha</button></div>`}
     ${a && a.sr === 'prenha' ? '<p class="nota aviso-t">⚠️ Está prenha no sistema. Se o ultrassom deu cheia, marque Cheia: ela fica fora da IATF.</p>' : ''}
     ${a && a.c === 'descarte' ? '<p class="nota aviso-t">⚠️ Está como descarte no cadastro.</p>' : ''}
-    <div class="campo"><span>Tomou no D0</span><div class="chips quebra">${s.zero.map((e) => `<button class="chip cetapa" data-acao="z-etapa" data-valor="${e.id}" aria-pressed="${sel.includes(e.id)}">${esc(nomeEtapaC(e.m))}</button>`).join('')}</div>
-      <p class="nota">${fora.length ? `Não tomou: ${esc(fora.map((e) => nomeEtapaC(e.m)).join(', '))}.` : 'Tomou tudo. Toque no que ela não tomou (ex.: vitamina).'}</p></div>
+    <div class="campo"><span>Tomou no D0</span><div class="chips quebra">${s.zero.map((e) => `<button class="chip cetapa" data-acao="z-etapa" data-valor="${e.id}" aria-pressed="${sel.includes(e.id)}">${esc(nomeEtapaD0(e, r, s))}</button>`).join('')}</div>
+      <p class="nota">${fora.length ? `Não tomou: ${esc(fora.map((e) => nomeEtapaD0(e, r, s)).join(', '))}.` : 'Tomou tudo. Toque no que ela não tomou (ex.: vitamina).'}</p></div>
+    ${campoImpl(r, s, sel)}
     <div class="campo"><span>Ultrassom</span><div class="chips">
       <button class="chip" data-acao="z-us" data-valor="" aria-pressed="${!r.us}">Não fez</button>
       <button class="chip" data-acao="z-us" data-valor="vazia" aria-pressed="${r.us === 'vazia'}">Vazia</button>
@@ -302,7 +346,7 @@ function d0PorNaLista(r) {
   if (x.novo && cat === 'matriz' && r.us !== 'cheia' && !srSel) { avisar('Vaca nova: toque em Parida ou Solteira.'); return false; }
   const sr = cat === 'matriz' && r.us !== 'cheia' && srSel && srSel !== srAtual ? srSel : null;
   const obs = String(r.obsTxt || '').trim().slice(0, 200);
-  const novo = { ...(x.a ? { a: x.a.id } : { n: x.novo, cat: r.cat }), m: sel, ...(sr ? { sr } : {}), ...(ecc !== null ? { ecc } : {}),
+  const novo = { ...(x.a ? { a: x.a.id } : { n: x.novo, cat: r.cat }), m: sel, ...implDoItem(r, s, sel), ...(sr ? { sr } : {}), ...(ecc !== null ? { ecc } : {}),
     ...(r.us ? { us: r.us } : {}), ...(obs ? { obs } : {}) };
   const aviso = avisosD0(x.a, novo, s);
   if (aviso) novo.aviso = aviso;
@@ -312,7 +356,7 @@ function d0PorNaLista(r) {
   limparCartaoD0(r);
   return true;
 }
-function limparCartaoD0(r) { r.num = ''; r.sel = null; r.us = ''; r.eccTxt = ''; r.obsTxt = ''; r.srSel = ''; r.cat = ''; r.editando = null; r.dg = ''; r.dest = ''; r.diasTxt = ''; }
+function limparCartaoD0(r) { r.num = ''; r.sel = null; r.us = ''; r.eccTxt = ''; r.obsTxt = ''; r.srSel = ''; r.cat = ''; r.editando = null; r.dg = ''; r.dest = ''; r.diasTxt = ''; r.implA = null; }
 
 MONTAR.d0 = function (r) {
   const s = sessaoD0(r);
@@ -333,7 +377,7 @@ MONTAR.d0 = function (r) {
     s.mudou ? `D0 estava marcado para ${dtc(s.mudou.de)}: passa para ${dtc(s.mudou.para)} e as etapas andam junto` : null,
     `Próximas etapas: ${proxTxt(s)}${cheias.length ? ' (menos as cheias)' : ''}`,
     `${n} ${n === 1 ? 'animal' : 'animais'}${vac && nov ? ` (${vac} ${vac === 1 ? 'vaca' : 'vacas'}, ${nov} ${nov === 1 ? 'novilha' : 'novilhas'})` : ''}`,
-    ...s.zero.map((e) => { const c = itens.filter((x) => x.m.includes(e.id)).length; return `${nomeEtapaC(e.m)}: ${c} de ${n}`; }),
+    ...s.zero.map((e) => linhaEtapaD0(e, itens)),
     novos.length ? `Cadastradas agora (${novos.length}): ${novos.map((x) => `${x.n} (${x.cat === 'novilha' ? 'novilha' : `vaca${x.us === 'cheia' ? ' prenha' : x.sr ? ` ${x.sr}` : ''}`})`).join(', ')}` : null,
     cheias.length ? `Cheias, fora da IATF (${cheias.length}): ${lista(cheias)}` : null,
     vazias.length ? `Vazias no ultrassom: ${vazias.length}` : null,
@@ -356,25 +400,28 @@ MONTAR.d0 = function (r) {
 };
 
 // ------------------------------------------------------------------ DG + D0 da 2ª IATF (app 2.25, migração 045)
-// a inseminação que este DG confere (a última sem resultado, de 20 a 150 dias antes), como na tela de DG
-const iaDoDG = (a, data) => (typeof iaParaDG === 'function' ? iaParaDG(a, data) : null);
-// DG desta fêmea já lançado no dia (veio na cópia)
-const dgNoDia = (a, data) => (S.idx.eventos.get(a.id) || []).find((e) => e.t === 'diagnostico_gestacao' && e.dg && e.d === data) || null;
+// DG desta fêmea já lançado no dia: veio na cópia ou está na fila do celular (sem isso, sem internet o D0 pedia o DG de novo
+// e o sistema recusava o tronco inteiro na hora de enviar)
+const dgNoDia = (a, data) => (S.idx.eventos.get(a.id) || []).find((e) => e.t === 'diagnostico_gestacao' && e.dg && e.d === data) || dgNaFila(a.id, data);
 // fez a 1ª IATF em outro protocolo (ex.: vaca no tronco das novilhas)
 function iaDeOutro(a, s, data) {
-  const ia = iaDoDG(a, data);
+  const ia = ultimaIA(a, data);
   return ia && ia.prot && ia.prot !== s.de.id ? S.idx.prot.get(ia.prot) || { nome: 'outro protocolo' } : null;
 }
-// faltam: inseminadas na 1ª IATF, ainda no rebanho, sem DG depois da inseminação e fora da 2ª IATF
-function faltamDGD0(r, s) {
-  const passou = new Set((r.itens || []).filter((x) => x.a).map((x) => x.a));
-  return expostasDo(s.de.id).filter((a) => !passou.has(a.id) && !naFilaD0(a.id)).filter((a) => {
-    const ia = (S.idx.insem.get(a.id) || []).filter((i) => i.prot === s.de.id).slice(-1)[0];
-    if (ia && ia.dg) return false;
-    const desde = ia ? ia.d : s.de.d0;
-    if ((S.idx.eventos.get(a.id) || []).some((e) => e.t === 'diagnostico_gestacao' && e.dg && e.d > desde)) return false;
-    return !protDoAnimal(a, s.p.id, r.data).neste;
-  }).sort((x, y) => x.n.localeCompare(y.n, 'pt-BR', { numeric: true }));
+// inseminadas da 1ª IATF que ainda não passaram neste tronco nem estão na 2ª: "faltam" = sem DG; "esperam" = vazias no DG
+// feito antes (tela de DG) que ainda não têm destino de touro ou descarte nem estão em outro protocolo
+function restoDaPrimeira(r, s) {
+  const f = fila(), passou = new Set([...(r.itens || []), ...itensNaFilaD0(f)].map((x) => x.a)), faltam = [], esperam = [];
+  for (const a of inseminadasDo(s.de.id).sort(porNumero)) {
+    if (passou.has(a.id)) continue;
+    const pr = protDoAnimal(a, s.p.id, r.data);
+    if (pr.neste) continue;
+    const u = dgConhecido(a, s.de, f);
+    if (!u) faltam.push(a);
+    else if (u.dg === 'negativo' && a.c !== 'descarte' && !pr.outro
+      && !(S.idx.eventos.get(a.id) || []).some((e) => (e.dest === 'touro' || e.dest === 'descarte') && e.d >= u.d)) esperam.push(a);
+  }
+  return { faltam, esperam };
 }
 const dgDe = (x) => x.r || x.dgJa || '';
 const loteNome = (id) => (typeof id === 'number' ? (S.idx.lotes.get(id) || {}).nome || '?' : null);
@@ -389,7 +436,7 @@ function avisosDGD0(a, it, s) {
 
 function formDGD0(r, s) {
   const itens = r.itens || [];
-  const faltam = faltamDGD0(r, s);
+  const { faltam, esperam } = restoDaPrimeira(r, s);
   const nomes = new Map(s.zero.map((e) => [e.id, nomeEtapaC(e.m)]));
   const np = itens.filter((x) => dgDe(x) === 'p').length, nv = itens.filter((x) => dgDe(x) === 'v').length;
   const nd = (d) => itens.filter((x) => x.destino === d).length;
@@ -407,7 +454,8 @@ function formDGD0(r, s) {
     <div class="curral-conta"><span><b>${itens.length}</b> ${itens.length === 1 ? 'passou' : 'passaram'} · <b>${np}</b> ${np === 1 ? 'prenha' : 'prenhas'} · <b>${nv}</b> ${nv === 1 ? 'vazia' : 'vazias'}${np + nv ? ` · ${Math.round((100 * np) / (np + nv))}%` : ''}</span>
       <span>faltam <b>${faltam.length}</b>${faltam.length ? ` <button class="link" data-acao="z-faltam">${r.verFaltam ? 'esconder' : 'ver'}</button>` : ''}</span></div>
     ${nv ? `<p class="nota">Vazias: 2ª IATF <b>${nd('iatf')}</b> · touro <b>${nd('touro')}</b> · descarte <b>${nd('descarte')}</b></p>` : ''}
-    ${r.verFaltam && faltam.length ? `<p class="nota">${esc(faltam.map((a) => a.n).join(', '))}</p>` : ''}
+    ${r.verFaltam && faltam.length ? `<p class="nota">Sem DG: ${esc(faltam.map((a) => a.n).join(', '))}</p>` : ''}
+    ${esperam.length ? `<p class="nota" id="z-esperam">Vazias no DG esperando o D0 (<b>${esperam.length}</b>): ${esc(esperam.map((a) => a.n).join(', '))}</p>` : ''}
     <label class="campo"><span>Número do animal</span><input id="z-num" class="num-grande" inputmode="numeric" autocomplete="off" autocapitalize="characters"
       spellcheck="false" enterkeyhint="done" value="${esc(r.num || '')}" placeholder="brinco"></label>
     <div id="z-cartao">${cartaoDGD0(r, s)}</div>
@@ -415,7 +463,7 @@ function formDGD0(r, s) {
       const a = x.a ? S.idx.porId.get(x.a) : null, k = chaveD0(x), dg = dgDe(x);
       const fora = x.destino === 'iatf' ? s.zero.filter((e) => !x.m.includes(e.id) && !ehVit(e.m)).map((e) => nomes.get(e.id)) : [];
       const tit = `${a ? a.n : x.n}${a ? '' : ` · nova (${x.cat === 'novilha' ? 'novilha' : 'vaca'})`} · ${dg === 'p' ? `prenha${x.dias ? ` ${x.dias} dias` : ''}` : `vazia → ${DESTINO_TXT[x.destino]}`}`;
-      const meta = [x.dgJa ? 'DG já lançado antes' : null, x.destino === 'iatf' ? `${x.m.length} de ${s.zero.length} etapas` : null,
+      const meta = [x.dgJa ? 'DG já lançado antes' : null, x.destino === 'iatf' ? `${x.m.length} de ${s.zero.length} etapas` : null, x.impl || null,
         typeof x.ecc === 'number' ? `ECC ${numBR(x.ecc, 2)}` : null, x.sr ? x.sr : null,
         fora.length ? `⚠️ não tomou: ${fora.join(', ')}` : null, x.aviso ? `⚠️ ${x.aviso}` : null, x.obs].filter(Boolean).join(' · ');
       return `<div class="item item-fixo"><span><span class="item-t">${esc(tit)}</span>
@@ -436,10 +484,10 @@ function cartaoDGD0(r, s) {
   const outro = a ? iaDeOutro(a, s, r.data) : null;
   if (outro) return `<p class="achado nao">A ${esc(a.n)} fez a 1ª IATF no ${esc(outro.nome)}. Este tronco é da ${esc(s.de.nome)}: abra o DG + D0 da 2ª ${esc(outro.nome)}.</p>`;
   const ja = a ? dgNoDia(a, r.data) : null;
-  if (ja && ja.dg === 'positivo') return `<p class="achado sim"><b>${esc(a.n)}</b> já tem DG de ${esc(dtc(r.data))}: prenha. Nada a lançar aqui.</p>`;
+  if (ja && ja.dg === 'positivo') return `<p class="achado sim"><b>${esc(a.n)}</b> já tem DG de ${esc(dtc(r.data))}${ja.fila ? ' (esperando envio)' : ''}: prenha. Nada a lançar aqui.</p>`;
   const corrigindo = r.editando === x.k && itemD0(r, x.k);
   const cat = a ? a.c : r.cat;
-  const ia = a ? iaDoDG(a, r.data) : null;
+  const ia = a ? ultimaIA(a, r.data) : null;
   const ecc = a ? ultimoEcc(a) : null;
   const dg = ja ? 'v' : r.dg;
   const dest = dg === 'v' ? r.dest || 'iatf' : null;
@@ -459,7 +507,7 @@ function cartaoDGD0(r, s) {
         <button class="chip" data-acao="z-cat" data-valor="novilha" aria-pressed="${r.cat === 'novilha'}">Novilha</button></div>`}
     ${a && a.c === 'descarte' ? '<p class="nota aviso-t">⚠️ Está como descarte no cadastro.</p>' : ''}
     <div class="campo"><span>1 · DG (ultrassom)</span>
-      ${ja ? `<p class="achado aviso-t">DG de ${esc(dtc(r.data))} já lançado: <b>vazia</b>. Falta só o destino.</p>`
+      ${ja ? `<p class="achado aviso-t">DG de ${esc(dtc(r.data))} já lançado${ja.fila ? ' (esperando envio)' : ''}: <b>vazia</b>. Falta só o destino.</p>`
         : `<div class="chips"><button class="chip" data-acao="z-dg" data-valor="p" aria-pressed="${dg === 'p'}">Prenha</button>
         <button class="chip" data-acao="z-dg" data-valor="v" aria-pressed="${dg === 'v'}">Vazia</button></div>`}</div>
     ${dg === 'p' ? `<label class="campo"><span>Dias de gestação (se o ultrassom disser)</span><input id="z-dias" inputmode="numeric" autocomplete="off" enterkeyhint="done" value="${esc(r.diasTxt || '')}" placeholder="opcional"></label>
@@ -467,8 +515,9 @@ function cartaoDGD0(r, s) {
     ${dg === 'v' ? `<div class="campo"><span>2 · Vazia: o que fazer</span><div class="chips quebra">
       ${chipDest('iatf', '2ª IATF (ressinc)')}${chipDest('touro', 'Touro')}${chipDest('descarte', 'Descarte')}</div>
       <p class="nota">${esc(notaDest[dest])}${a ? '' : ' Animal novo: touro ou descarte só depois de cadastrar (pela conversa com o Claude).'}</p></div>` : ''}
-    ${dest === 'iatf' ? `<div class="campo"><span>3 · Tomou no D0</span><div class="chips quebra">${s.zero.map((e) => `<button class="chip cetapa" data-acao="z-etapa" data-valor="${e.id}" aria-pressed="${sel.includes(e.id)}">${esc(nomeEtapaC(e.m))}</button>`).join('')}</div>
-      <p class="nota">${fora.length ? `Não tomou: ${esc(fora.map((e) => nomeEtapaC(e.m)).join(', '))}.` : 'Tomou tudo. Toque no que ela não tomou.'}</p></div>` : ''}
+    ${dest === 'iatf' ? `<div class="campo"><span>3 · Tomou no D0</span><div class="chips quebra">${s.zero.map((e) => `<button class="chip cetapa" data-acao="z-etapa" data-valor="${e.id}" aria-pressed="${sel.includes(e.id)}">${esc(nomeEtapaD0(e, r, s))}</button>`).join('')}</div>
+      <p class="nota">${fora.length ? `Não tomou: ${esc(fora.map((e) => nomeEtapaD0(e, r, s)).join(', '))}.` : 'Tomou tudo. Toque no que ela não tomou.'}</p></div>
+      ${campoImpl(r, s, sel)}` : ''}
     ${cat === 'matriz' && dg === 'v' ? `<div class="campo"><span>Situação${a ? '' : ' (obrigatório)'}</span><div class="chips">
       <button class="chip" data-acao="z-sr" data-valor="parida" aria-pressed="${srSel === 'parida'}">Parida (bezerro ao pé)</button>
       <button class="chip" data-acao="z-sr" data-valor="solteira" aria-pressed="${srSel === 'solteira'}">Solteira</button></div></div>` : ''}
@@ -514,7 +563,7 @@ function dgd0PorNaLista(r, s) {
   const sr = cat === 'matriz' && dg === 'v' && srSel ? srSel : null;
   const obs = String(r.obsTxt || '').trim().slice(0, 200);
   const novo = { ...(a ? { a: a.id } : { n: x.novo, cat: r.cat }), ...(ja ? { dgJa: 'v' } : { r: dg }), ...(dias ? { dias } : {}),
-    ...(dest ? { destino: dest } : {}), m: sel, ...(sr ? { sr } : {}), ...(ecc !== null ? { ecc } : {}), ...(obs ? { obs } : {}) };
+    ...(dest ? { destino: dest } : {}), m: sel, ...implDoItem(r, s, sel), ...(sr ? { sr } : {}), ...(ecc !== null ? { ecc } : {}), ...(obs ? { obs } : {}) };
   const aviso = avisosDGD0(a, novo, s);
   if (aviso) novo.aviso = aviso;
   const k = chaveD0(novo);
@@ -533,7 +582,7 @@ function montarDGD0(r, s) {
   const iatf = itens.filter((x) => x.destino === 'iatf'), touro = itens.filter((x) => x.destino === 'touro'), desc = itens.filter((x) => x.destino === 'descarte');
   const ja = itens.filter((x) => x.dgJa), novos = itens.filter((x) => !x.a);
   const eccs = itens.filter((x) => typeof x.ecc === 'number');
-  const faltam = faltamDGD0(r, s);
+  const { faltam, esperam } = restoDaPrimeira(r, s);
   const lt = loteNome(r.loteTouro), ld = loteNome(r.loteDesc);
   const ndg = pr.length + vz.length;
   const linhas = [
@@ -546,12 +595,13 @@ function montarDGD0(r, s) {
     ja.length ? `DG já lançado antes (não grava de novo): ${lista(ja)}` : null,
     iatf.length ? `${s.nome}: D0 ${dtc(s.d0)} · ${proxTxt(s)}` : null,
     iatf.length && s.mudou ? `D0 estava marcado para ${dtc(s.mudou.de)}: passa para ${dtc(s.mudou.para)} e as etapas andam junto` : null,
-    ...(iatf.length ? s.zero.map((e) => `${nomeEtapaC(e.m)}: ${iatf.filter((x) => x.m.includes(e.id)).length} de ${iatf.length}`) : []),
+    ...(iatf.length ? s.zero.map((e) => linhaEtapaD0(e, iatf)) : []),
     iatf.length ? `Lote da 2ª IATF: ${typeof r.lote === 'number' ? `vão para o ${nomeLoteD0(r)}` : 'cada animal fica onde está'}` : null,
     novos.length ? `Cadastradas agora (${novos.length}): ${novos.map((x) => `${x.n} (${x.cat === 'novilha' ? 'novilha' : `vaca${x.sr ? ` ${x.sr}` : ''}`})`).join(', ')}` : null,
     eccs.length ? `ECC: ${eccs.length} ${eccs.length === 1 ? 'animal' : 'animais'}, média ${numBR(eccs.reduce((t, x) => t + x.ecc, 0) / eccs.length, 2)}` : null,
     ...itens.filter((x) => x.aviso).map((x) => `${num(x)}: ⚠️ ${x.aviso}`),
     faltam.length ? `Da ${s.de.nome} sem DG ainda (${faltam.length}): ${faltam.map((a) => a.n).join(', ')}` : null,
+    esperam.length ? `Vazias no DG que não passaram no D0 (${esperam.length}): ${esperam.map((a) => a.n).join(', ')}` : null,
   ].filter(Boolean);
   return {
     tipo: 'dgd0',
@@ -616,6 +666,7 @@ document.addEventListener('click', (ev) => {
     const id = Number(v), sel = r.sel || padraoD0(s, r.us);
     r.sel = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id];
   });
+  if (acao === 'z-impl') return mexer((r) => { if (r.editando) r.implA = v; else r.implS = v; });
   if (acao === 'z-add') {
     let ok = false;
     mexer((r) => { const s = sessaoD0(r); ok = s && s.de ? dgd0PorNaLista(r, s) : d0PorNaLista(r); });
@@ -648,6 +699,7 @@ document.addEventListener('click', (ev) => {
       r.num = x.a ? (S.idx.porId.get(x.a) || {}).n || '' : x.n;
       r.sel = x.m.slice(); r.us = x.us || ''; r.eccTxt = typeof x.ecc === 'number' ? String(x.ecc).replace('.', ',') : '';
       r.obsTxt = x.obs || ''; r.srSel = x.sr || ''; r.cat = x.cat || '';
+      r.implA = x.impl || null;
       r.dg = x.r || ''; r.dest = x.destino || ''; r.diasTxt = x.dias ? String(x.dias) : '';
     });
     setTimeout(() => { $('#z-num')?.scrollIntoView({ block: 'center' }); }, 30);

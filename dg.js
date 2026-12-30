@@ -4,6 +4,7 @@
 // O sistema grava o DG, põe o resultado na inseminação da vaca e muda a situação dela (prenha / vazia). Desfazer volta tudo.
 'use strict';
 
+const femeasAtivas = (ids) => [...ids].map((id) => S.idx.porId.get(id)).filter((a) => a && a.st === 'ativo' && a.s === 'F');
 // fêmeas expostas do protocolo que ainda estão no rebanho: as que estavam na etapa de inseminação (2.11: antes contava
 // qualquer etapa e pegava quem só levou brinco de mosca, como a 0034, a 0210 e a 0081). Sem etapa de inseminação: qualquer etapa.
 function expostasDo(protId) {
@@ -11,33 +12,61 @@ function expostasDo(protId) {
   const mjs = new Set((ia.length ? ia : ms).map((m) => m.id));
   const ids = new Set();
   for (const x of S.dados.aplicacoes) if (mjs.has(x[0])) ids.add(x[1]);
-  return [...ids].map((id) => S.idx.porId.get(id)).filter((a) => a && a.st === 'ativo' && a.s === 'F');
+  return femeasAtivas(ids);
 }
-// a inseminação desta vaca que o DG vai conferir (a última sem resultado, de 20 a 150 dias antes)
-function iaParaDG(a, data) {
-  const l = (S.idx.insem.get(a.id) || []).filter((i) => !i.dg && i.d && diasEntre(i.d, data) >= 20 && diasEntre(i.d, data) <= 150);
-  return l.length ? l[l.length - 1] : null;
+// quem o DG do protocolo espera: só as inseminadas nele (2.29: antes entravam também as que não foram, como a 0067, a 0086 e a 0222).
+// Protocolo sem inseminação anotada: as expostas, como antes.
+const temIA = (protId) => (S.dados.ins || []).some((i) => i.prot === protId);
+function inseminadasDo(protId) {
+  if (!temIA(protId)) return expostasDo(protId);
+  const ids = new Set(S.dados.ins.filter((i) => i.prot === protId).map((i) => i.a));
+  return femeasAtivas(ids);
 }
-function naFilaDG(id) {
-  return fila().some((x) => x.tipo === 'dg' && (x.dados.itens || []).some((it) => it.a === id));
+// o DG da IATF deste protocolo que já está no sistema (positivo ou negativo); null = ainda sem DG
+function dgDaIA(a, p) {
+  const ia = (S.idx.insem.get(a.id) || []).filter((i) => i.prot === p.id).slice(-1)[0];
+  const desde = ia ? ia.d : p.d0;
+  const ev = (S.idx.eventos.get(a.id) || []).filter((e) => e.t === 'diagnostico_gestacao' && e.dg && desde && e.d > desde).slice(-1)[0];
+  return ev ? { dg: ev.dg, d: ev.d } : ia && ia.dg ? { dg: ia.dg, d: ia.ddg || ia.d } : null;
 }
+// DG que está na fila do celular (tela de DG ou DG + D0), esperando envio
+// (f: a fila já lida, para quem pergunta de muitos animais de uma vez)
+function dgNaFila(id, data, f = fila()) {
+  for (const x of f) {
+    if (x.tipo !== 'dg' && x.tipo !== 'dgd0') continue;
+    const it = ((x.dados || {}).itens || []).find((y) => y.a === id && y.r);
+    if (it && (!data || x.dados.data === data)) return { dg: it.r === 'p' ? 'positivo' : 'negativo', d: x.dados.data, fila: true };
+  }
+  return null;
+}
+// o DG da 1ª IATF desta fêmea, no sistema ou na fila; null = sem DG
+const dgConhecido = (a, p, f) => dgNaFila(a.id, null, f) || (p ? dgDaIA(a, p) : null);
+const porNumero = (x, y) => x.n.localeCompare(y.n, 'pt-BR', { numeric: true });
+// inseminações que o DG desta data alcança: de 20 a 150 dias antes
+const iasNoPrazo = (a, data) => (S.idx.insem.get(a.id) || []).filter((i) => i.d && diasEntre(i.d, data) >= 20 && diasEntre(i.d, data) <= 150);
+const ultimaIA = (a, data) => iasNoPrazo(a, data).slice(-1)[0] || null;
+// a que o DG vai conferir: a última ainda sem resultado
+const iaParaDG = (a, data) => iasNoPrazo(a, data).filter((i) => !i.dg).slice(-1)[0] || null;
 function faltamDG(r) {
   if (!r.prot) return [];
   const passou = new Set((r.itens || []).map((x) => x.a));
-  return expostasDo(r.prot).filter((a) => !passou.has(a.id) && !naFilaDG(a.id))
-    .sort((a, b) => a.n.localeCompare(b.n, 'pt-BR', { numeric: true }));
+  const p = S.idx.prot.get(r.prot);
+  const f = fila();
+  return inseminadasDo(r.prot).filter((a) => !passou.has(a.id) && !dgConhecido(a, p, f)).sort(porNumero);
 }
 const pctDG = (p, t) => (t ? `${Math.round((100 * p) / t)}%` : '—');
 
 FORMS.dg = function (r) {
   if (!r.f) {
-    const prots = S.dados.protocolos.slice().sort((x, y) => (y.d0 || '').localeCompare(x.d0 || ''));
-    const item = (p) => {
-      const ex = expostasDo(p.id).length;
-      const ins = new Set((S.dados.ins || []).filter((i) => i.prot === p.id).map((i) => i.a)).size;
+    // protocolo ainda sem nenhum animal (a 2ª IATF pronta) não tem DG para fazer: não aparece
+    const prots = S.dados.protocolos.map((p) => ({ p, ex: expostasDo(p.id).length })).filter((x) => x.ex).sort((x, y) => (y.p.d0 || '').localeCompare(x.p.d0 || ''));
+    const item = ({ p, ex }) => {
+      const ins = temIA(p.id) ? inseminadasDo(p.id).length : 0;
+      const falta = ins ? faltamDG({ prot: p.id }).length : 0;
       return `<button class="opcao" data-acao="g-prot" data-valor="${p.id}"><b>${esc(p.nome)}</b>
         <small>${esc(faz(p.f).codigo)} · D0 ${esc(dt(p.d0))}${p.d0 ? ` · hoje é D${diasEntre(p.d0, hojeISO())}` : ''}</small>
-        <small>${ex} ${ex === 1 ? 'fêmea' : 'fêmeas'} no protocolo${ins ? ` · ${ins} inseminadas` : ''}</small></button>`;
+        <small>${ins ? `${ins} ${ins === 1 ? 'inseminada' : 'inseminadas'} · ${falta ? `${falta} sem DG` : 'DG feito em todas'}`
+          : `${ex} ${ex === 1 ? 'fêmea' : 'fêmeas'} no protocolo`}</small></button>`;
     };
     return `${cabForm('dg')}
       <p class="nota">Escolha o protocolo da IATF (ou só a fazenda, para um DG fora do protocolo). Depois é só digitar o número de cada vaca e tocar em Prenha ou Vazia. Funciona sem internet.</p>
@@ -81,9 +110,9 @@ function cartaoDG(r) {
   if (!corrigindo && (r.itens || []).some((x) => x.a === a.id)) {
     return `<p class="achado aviso-t">A ${esc(a.n)} já passou neste DG. <button class="link" data-acao="g-corrigir" data-valor="${a.id}">corrigir</button></p>`;
   }
-  if (naFilaDG(a.id)) return `<p class="achado aviso-t">A ${esc(a.n)} já está num DG esperando envio.</p>`;
+  if (dgNaFila(a.id)) return `<p class="achado aviso-t">A ${esc(a.n)} já está num DG esperando envio.</p>`;
   const ia = iaParaDG(a, r.data);
-  const fora = r.prot && !expostasDo(r.prot).some((x) => x.id === a.id);
+  const fora = r.prot && !inseminadasDo(r.prot).some((x) => x.id === a.id);
   const u = ultimoDG(a);
   const info = [ia ? `inseminada em ${dtc(ia.d)} (${diasEntre(ia.d, r.data)} dias) · ${textoIA(ia)}` : null,
     u ? `último DG ${dtc(u.d)}: ${u.dg === 'positivo' ? 'prenha' : u.dg === 'negativo' ? 'vazia' : u.dg}` : null].filter(Boolean);
@@ -91,7 +120,7 @@ function cartaoDG(r) {
     ${corrigindo ? `<p class="achado aviso-t">✏️ Corrigindo a ${esc(a.n)}. Mude o que precisar e toque em <b>Pronto</b>.</p>` : ''}
     <p class="achado sim"><b>${esc(a.n)}</b> · ${esc(resumo(a))}</p>
     ${info.length ? `<p class="nota">${esc(info.join(' · '))}</p>` : ''}
-    ${fora ? '<p class="nota aviso-t">⚠️ Ela não está neste protocolo. Entra no DG mesmo assim.</p>' : ''}
+    ${fora ? `<p class="nota aviso-t">⚠️ Ela não ${temIA(r.prot) ? 'foi inseminada' : 'está'} neste protocolo. Entra no DG mesmo assim.</p>` : ''}
     <div class="chips dg-res"><button class="chip" data-acao="g-res" data-valor="p" aria-pressed="${r.res === 'p'}">🟢 Prenha</button>
       <button class="chip" data-acao="g-res" data-valor="v" aria-pressed="${r.res === 'v'}">⚪ Vazia</button></div>
     ${r.res === 'p' ? `<label class="campo"><span>Dias de gestação (se o ultrassom disser)</span><input id="g-dias" inputmode="numeric" autocomplete="off"
@@ -103,7 +132,7 @@ function cartaoDG(r) {
 function dgPorNaLista(r) {
   const a = acharAnimal(r.num || '');
   const corrigindo = a && r.editando === a.id;
-  if (!a || a.s !== 'F' || a.f !== r.f || (!corrigindo && (r.itens || []).some((x) => x.a === a.id)) || naFilaDG(a.id)) {
+  if (!a || a.s !== 'F' || a.f !== r.f || (!corrigindo && (r.itens || []).some((x) => x.a === a.id)) || dgNaFila(a.id)) {
     avisar(a ? 'Essa vaca não pode entrar. Veja o aviso embaixo do número.' : 'Não achei esse número no rebanho.');
     return false;
   }
